@@ -1,4 +1,4 @@
-"""Unit tests for chunking, embeddings, JWT auth, and citation verification."""
+"""Unit tests for chunking, embeddings, JWT/password auth, PII masking, and config validation."""
 
 from __future__ import annotations
 
@@ -10,10 +10,18 @@ import pytest
 from fastapi import HTTPException
 
 from copilot.chunking import chunk_engineering_document, content_sha256
+from copilot.config import Settings, validate_security_settings
 from copilot.embeddings import LocalTechnicalEmbedder
+from copilot.pii import mask_pii
 from copilot.rag import verify_citations
 from copilot.retrieval import extract_exact_identifiers
-from copilot.security import TenantContext, create_access_token, decode_access_token
+from copilot.security import (
+    TenantContext,
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
+)
 
 
 def test_chunking_preserves_headings_and_code_fences() -> None:
@@ -61,7 +69,12 @@ def test_local_embedder_unit_norm_and_semantic_similarity() -> None:
     assert sim_pg > sim_gpu
 
 
-def test_jwt_roundtrip_tamper_and_expiry() -> None:
+def test_password_hashing_and_jwt_security() -> None:
+    pw_hash = hash_password("StrongAdminPass!2026")
+    assert pw_hash.startswith("pbkdf2_sha256$")
+    assert verify_password("StrongAdminPass!2026", pw_hash)
+    assert not verify_password("wrong-password", pw_hash)
+
     ctx = TenantContext(
         tenant_id=uuid.uuid4(),
         tenant_slug="acme-payments",
@@ -70,23 +83,57 @@ def test_jwt_roundtrip_tamper_and_expiry() -> None:
         display_name="Maya",
         role="admin",
     )
-    secret = "super-secret-signing-key"
+    secret = "a-very-strong-random-signing-secret-32chars"
     token = create_access_token(ctx, secret=secret, ttl_seconds=60)
     decoded = decode_access_token(token, secret=secret)
     assert decoded == ctx
 
-    # Tampered signature fails
     tampered = token[:-4] + ("AAAA" if not token.endswith("AAAA") else "BBBB")
     with pytest.raises(HTTPException) as exc_info:
         decode_access_token(tampered, secret=secret)
     assert exc_info.value.status_code == 401
 
-    # Expired token fails
     expired = create_access_token(ctx, secret=secret, ttl_seconds=-10)
     with pytest.raises(HTTPException) as exc_exp:
         decode_access_token(expired, secret=secret)
     assert exc_exp.value.status_code == 401
     assert time.time() > 0
+
+
+def test_fail_closed_security_defaults() -> None:
+    defaults = Settings()
+    assert defaults.auto_seed is False
+    assert defaults.auth_secret == ""
+    assert defaults.tenant_provisioning_key == ""
+    assert defaults.app_db_password == ""
+
+    with pytest.raises(RuntimeError):
+        validate_security_settings(Settings(auth_secret=""))
+    with pytest.raises(RuntimeError):
+        validate_security_settings(Settings(auth_secret="dev-only-insecure-secret-change-in-production"))
+    with pytest.raises(RuntimeError):
+        validate_security_settings(Settings(auth_secret="too-short"))
+
+
+def test_pii_masking_for_indian_phone_pan_and_preserved_error_codes() -> None:
+    sample = (
+        "Contact on-call SRE at +91-9876543210 or +91 98765 43210; "
+        "tax PAN is ABCDE1234F, email ops@acme.dev. "
+        "Error code ERR_IDEMPOTENCY_CONFLICT returns HTTP 409 on 2025-11-28."
+    )
+    res = mask_pii(sample)
+    assert "+91-9876543210" not in res.text
+    assert "+91 98765 43210" not in res.text
+    assert "9876543210" not in res.text
+    assert "ABCDE1234F" not in res.text
+    assert "ops@acme.dev" not in res.text
+    assert "[REDACTED_PHONE]" in res.text
+    assert "[REDACTED_PAN]" in res.text
+    assert "[REDACTED_EMAIL]" in res.text
+    # Ensure technical identifiers and dates are preserved untouched
+    assert "ERR_IDEMPOTENCY_CONFLICT" in res.text
+    assert "HTTP 409" in res.text
+    assert "2025-11-28" in res.text
 
 
 def test_verify_citations_and_identifier_extraction() -> None:

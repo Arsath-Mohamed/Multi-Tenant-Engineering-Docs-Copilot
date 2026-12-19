@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -185,6 +186,7 @@ def run_evaluation(
         cfg = Settings(
             database_url=db_url,
             embedded_pg_dir=str(eval_pg_dir),
+            auth_secret=os.environ.get("AUTH_SECRET") or secrets.token_urlsafe(48),
             auto_seed=False,
         )
     else:

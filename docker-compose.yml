@@ -3,7 +3,7 @@ services:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: copilot
     ports:
       - "5432:5432"
@@ -19,11 +19,13 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/copilot
-      AUTH_SECRET: local-docker-compose-secret-change-me
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/copilot
+      AUTH_SECRET: ${AUTH_SECRET:?Set a strong random AUTH_SECRET (>= 32 chars) in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+      TENANT_PROVISIONING_KEY: ${TENANT_PROVISIONING_KEY:-}
+      AUTO_SEED: "false"
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
       LLM_PROVIDER: ${LLM_PROVIDER:-extractive}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      AUTO_SEED: "true"
     ports:
       - "8000:8000"

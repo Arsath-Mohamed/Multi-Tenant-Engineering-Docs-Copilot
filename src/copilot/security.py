@@ -1,4 +1,4 @@
-"""HMAC-SHA256 JWT authentication and multi-tenant request context."""
+"""Password hashing (PBKDF2-SHA256), HS256 JWT authentication, and RBAC/provisioning guards."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import time
 from dataclasses import dataclass
 from typing import Literal
@@ -18,6 +19,8 @@ from copilot.config import Settings, get_settings
 UserRole = Literal["admin", "engineer", "viewer"]
 VisibilityTier = Literal["public", "internal", "restricted"]
 
+_PBKDF2_ITERATIONS = 600_000
+
 
 @dataclass(frozen=True, slots=True)
 class TenantContext:
@@ -29,6 +32,30 @@ class TenantContext:
     email: str
     display_name: str
     role: UserRole
+
+
+def hash_password(password: str) -> str:
+    """Hash password using salted PBKDF2-HMAC-SHA256 (600,000 iterations)."""
+    if len(password) < 8:
+        raise ValueError("Password must be at least 8 characters")
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Constant-time verification of password against PBKDF2-HMAC-SHA256 hash."""
+    try:
+        scheme, iter_str, salt_hex, digest_hex = stored_hash.split("$", 3)
+        if scheme != "pbkdf2_sha256":
+            return False
+        iterations = int(iter_str)
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(digest_hex)
+    except Exception:
+        return False
+    actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return hmac.compare_digest(actual, expected)
 
 
 def _b64url_encode(raw: bytes) -> str:
@@ -45,7 +72,9 @@ def create_access_token(
     secret: str,
     ttl_seconds: int = 86400,
 ) -> str:
-    """Create a signed HS256 JWT encoding tenant_id and user role."""
+    """Create a signed HS256 JWT encoding tenant_id, user_id, and role."""
+    if not secret or len(secret) < 32:
+        raise ValueError("JWT signing secret must be at least 32 characters")
     now = int(time.time())
     header = {"alg": "HS256", "typ": "JWT"}
     payload = {
@@ -67,6 +96,11 @@ def create_access_token(
 
 def decode_access_token(token: str, secret: str) -> TenantContext:
     """Verify HS256 signature and expiration and return TenantContext."""
+    if not secret:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Server authentication secret is not configured",
+        )
     parts = token.split(".")
     if len(parts) != 3:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Malformed bearer token")
@@ -120,9 +154,7 @@ def decode_access_token(token: str, secret: str) -> TenantContext:
         ) from exc
 
 
-def get_tenant_context(
-    request: Request,
-) -> TenantContext:
+def get_tenant_context(request: Request) -> TenantContext:
     """FastAPI dependency extracting verified TenantContext from Bearer JWT."""
     settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
     auth_header = request.headers.get("Authorization", "")
@@ -149,3 +181,20 @@ def require_roles(*allowed_roles: UserRole):
         return ctx
 
     return _checker
+
+
+def require_provisioning_key(request: Request) -> None:
+    """Require valid X-Provisioning-Key header; fail closed if provisioning key is unconfigured."""
+    settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    configured = (settings.tenant_provisioning_key or "").strip()
+    if len(configured) < 16:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tenant self-provisioning is disabled; TENANT_PROVISIONING_KEY is not configured.",
+        )
+    provided = request.headers.get("X-Provisioning-Key", "")
+    if not provided or not hmac.compare_digest(provided.encode("utf-8"), configured.encode("utf-8")):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing X-Provisioning-Key",
+        )

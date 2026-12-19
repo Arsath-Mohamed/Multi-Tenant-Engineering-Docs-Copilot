@@ -13,7 +13,7 @@ eval:
 	python -m evals.runner --ci --fail-under-recall 0.85 --fail-under-abstention 0.90 --max-leakage 0.0
 
 serve:
-	uvicorn copilot.app:app --reload --port 8000
+	uvicorn copilot.app:create_app --factory --reload --port 8000
 
 docker-up:
 	docker compose up --build

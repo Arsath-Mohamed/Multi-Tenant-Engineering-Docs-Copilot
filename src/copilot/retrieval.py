@@ -10,6 +10,7 @@ from pgvector import Vector
 from copilot.config import Settings
 from copilot.db import DatabaseManager
 from copilot.embeddings import EmbeddingProvider
+from copilot.pii import mask_pii
 from copilot.schemas import DocType, RetrievalMode, RetrievedChunk
 from copilot.security import TenantContext
 
@@ -247,13 +248,13 @@ class HybridRetriever:
                 chunk_id=r["chunk_id"],
                 document_id=r["document_id"],
                 external_id=r["external_id"],
-                title=r["title"],
-                section_path=r["section_path"],
+                title=mask_pii(r["title"]).text,
+                section_path=mask_pii(r["section_path"]).text,
                 service=r["service"],
                 doc_type=r["doc_type"],
                 visibility_tier=r["visibility_tier"],
                 chunk_index=int(r["chunk_index"]),
-                content=r["content"],
+                content=mask_pii(r["content"]).text,
                 vector_score=round(float(r["vector_score"]), 5),
                 lexical_score=round(float(r["lexical_score"]), 5),
                 rrf_score=round(float(r["rrf_score"]), 6),

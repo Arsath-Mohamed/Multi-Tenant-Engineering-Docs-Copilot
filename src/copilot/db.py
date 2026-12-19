@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -14,7 +15,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from copilot.config import Settings
+from copilot.config import Settings, validate_security_settings
 from copilot.security import TenantContext
 
 logger = logging.getLogger(__name__)
@@ -45,27 +46,34 @@ class DatabaseManager:
         self._embedded_server = None
         self.admin_dsn: str = settings.database_url
         self.app_dsn: str = settings.database_app_url
+        self._effective_app_password: str = settings.app_db_password
         self._app_pool: ConnectionPool | None = None
         self._initialized = False
 
     def start(self) -> None:
-        """Start embedded Postgres if DATABASE_URL is unset, migrate schema, and open pool."""
+        """Validate secrets, start Postgres if embedded, migrate schema, and open RLS pool."""
         if self._initialized:
             return
+
+        validate_security_settings(self.settings)
 
         if not self.admin_dsn:
             import embedded_postgres
 
             pg_dir = Path(self.settings.embedded_pg_dir).resolve()
-            logger.info("Booting embedded PostgreSQL at %s", pg_dir.resolve())
+            logger.info("Booting embedded PostgreSQL at %s", pg_dir)
             self._embedded_server = embedded_postgres.get_server(pg_dir, cleanup_mode="stop")
             self.admin_dsn = self._embedded_server.get_uri()
+
+        if not self._effective_app_password:
+            # Generate an ephemeral cryptographic password per boot if not explicitly configured
+            self._effective_app_password = secrets.token_urlsafe(24)
 
         if not self.app_dsn:
             self.app_dsn = _build_app_dsn(
                 self.admin_dsn,
                 self.settings.app_db_user,
-                self.settings.app_db_password,
+                self._effective_app_password,
             )
 
         self._run_migrations_and_roles()
@@ -95,12 +103,11 @@ class DatabaseManager:
         rls_sql = (SQL_DIR / "002_rls.sql").read_text(encoding="utf-8")
 
         role_name = self.settings.app_db_user
-        role_pw = self.settings.app_db_password
+        role_pw = self._effective_app_password
 
         with psycopg.connect(self.admin_dsn, autocommit=True) as conn:
             conn.execute(init_sql)
 
-            # Create dedicated non-superuser, NOBYPASSRLS role for application queries.
             exists = conn.execute(
                 "SELECT 1 FROM pg_roles WHERE rolname = %s",
                 (role_name,),
@@ -122,7 +129,7 @@ class DatabaseManager:
 
     @contextmanager
     def admin_connection(self) -> Iterator[psycopg.Connection]:
-        """Yield an admin connection ONLY for bootstrap (tenants/users auth lookup)."""
+        """Yield an admin connection ONLY for bootstrap (login verification, provisioning, migrations)."""
         if not self._initialized:
             self.start()
         with psycopg.connect(self.admin_dsn, row_factory=dict_row) as conn:
@@ -147,8 +154,9 @@ class DatabaseManager:
         with self._app_pool.connection() as conn, conn.transaction():
             conn.execute(
                 "SELECT set_config('app.current_tenant_id', %s, true), "
+                "set_config('app.current_user_id', %s, true), "
                 "set_config('app.current_user_role', %s, true)",
-                (str(ctx.tenant_id), ctx.role),
+                (str(ctx.tenant_id), str(ctx.user_id), ctx.role),
             )
             yield conn
 

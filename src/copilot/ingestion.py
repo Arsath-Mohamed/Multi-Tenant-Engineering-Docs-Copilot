@@ -1,4 +1,4 @@
-"""Tenant-scoped engineering document ingestion and chunk indexing service."""
+"""Tenant-scoped engineering document ingestion with mandatory PII redaction."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from copilot.chunking import chunk_engineering_document, content_sha256
 from copilot.config import Settings
 from copilot.db import DatabaseManager
 from copilot.embeddings import EmbeddingProvider
+from copilot.pii import mask_pii
 from copilot.schemas import DocumentIngestRequest, DocumentIngestResponse
 from copilot.security import TenantContext
 
@@ -34,8 +35,20 @@ class IngestionService:
         ctx: TenantContext,
         req: DocumentIngestRequest,
     ) -> DocumentIngestResponse:
-        """Chunk, embed, and upsert a document strictly within caller's tenant RLS context."""
-        doc_hash = content_sha256(req.raw_content)
+        """Redact PII, chunk, embed, and upsert a document strictly within caller's tenant RLS context."""
+        masked_title = mask_pii(req.title)
+        masked_body = mask_pii(req.raw_content)
+        masked_uri = mask_pii(req.source_uri)
+
+        redactions: dict[str, int] = {}
+        for source in (masked_title.counts, masked_body.counts, masked_uri.counts):
+            for k, v in source.items():
+                redactions[k] = redactions.get(k, 0) + v
+
+        clean_title = masked_title.text
+        clean_content = masked_body.text
+        clean_uri = masked_uri.text
+        doc_hash = content_sha256(clean_content)
 
         with self.db.tenant_connection(ctx) as conn:
             existing = conn.execute(
@@ -58,7 +71,7 @@ class IngestionService:
                         ctx.user_id,
                         ctx.role,
                         str(existing["id"]),
-                        json.dumps({"external_id": req.external_id}),
+                        json.dumps({"external_id": req.external_id, "pii_redactions": redactions}),
                     ),
                 )
                 return DocumentIngestResponse(
@@ -67,11 +80,12 @@ class IngestionService:
                     status="unchanged",
                     chunk_count=int(existing["chunk_count"]),
                     content_hash=doc_hash,
+                    pii_redactions=redactions,
                 )
 
             chunks = chunk_engineering_document(
-                raw_content=req.raw_content,
-                title=req.title,
+                raw_content=clean_content,
+                title=clean_title,
                 max_chars=self.settings.chunk_max_chars,
                 overlap_chars=self.settings.chunk_overlap_chars,
             )
@@ -79,7 +93,7 @@ class IngestionService:
                 raise ValueError("Document produced zero indexable chunks")
 
             embed_inputs = [
-                f"{req.title}\nService: {req.service} | Type: {req.doc_type}\nSection: {c.section_path}\n{c.content}"
+                f"{clean_title}\nService: {req.service} | Type: {req.doc_type}\nSection: {c.section_path}\n{c.content}"
                 for c in chunks
             ]
             vectors = self.embedder.embed_documents(embed_inputs)
@@ -103,13 +117,13 @@ class IngestionService:
                     WHERE id = %s AND tenant_id = %s
                     """,
                     (
-                        req.title,
+                        clean_title,
                         req.service,
                         req.doc_type,
                         req.visibility_tier,
-                        req.source_uri,
+                        clean_uri,
                         doc_hash,
-                        req.raw_content,
+                        clean_content,
                         json.dumps(req.metadata),
                         len(chunks),
                         doc_id,
@@ -136,13 +150,13 @@ class IngestionService:
                         doc_id,
                         ctx.tenant_id,
                         req.external_id,
-                        req.title,
+                        clean_title,
                         req.service,
                         req.doc_type,
                         req.visibility_tier,
-                        req.source_uri,
+                        clean_uri,
                         doc_hash,
-                        req.raw_content,
+                        clean_content,
                         json.dumps(req.metadata),
                         len(chunks),
                     ),
@@ -164,12 +178,12 @@ class IngestionService:
                             ctx.tenant_id,
                             doc_id,
                             chunk.chunk_index,
-                            req.title,
-                            chunk.section_path,
+                            clean_title,
+                            mask_pii(chunk.section_path).text,
                             req.service,
                             req.doc_type,
                             req.visibility_tier,
-                            chunk.content,
+                            mask_pii(chunk.content).text,
                             chunk.token_count,
                             json.dumps(req.metadata),
                             Vector(vec),
@@ -192,6 +206,7 @@ class IngestionService:
                             "external_id": req.external_id,
                             "chunk_count": len(chunks),
                             "visibility_tier": req.visibility_tier,
+                            "pii_redactions": redactions,
                         }
                     ),
                 ),
@@ -203,6 +218,7 @@ class IngestionService:
                 status=status_label,  # type: ignore[arg-type]
                 chunk_count=len(chunks),
                 content_hash=doc_hash,
+                pii_redactions=redactions,
             )
 
     def list_documents(self, ctx: TenantContext) -> list[dict[str, Any]]:
@@ -216,10 +232,15 @@ class IngestionService:
                 ORDER BY updated_at DESC, external_id ASC
                 """
             ).fetchall()
-            return [dict(r) for r in rows]
+            out = []
+            for r in rows:
+                item = dict(r)
+                item["title"] = mask_pii(str(item["title"])).text
+                out.append(item)
+            return out
 
     def get_document_chunks(self, ctx: TenantContext, document_id: uuid.UUID) -> list[dict[str, Any]]:
-        """Return chunks for a document (returns [] if nonexistent or denied by RLS)."""
+        """Return PII-masked chunks for a document (returns [] if nonexistent or denied by RLS)."""
         with self.db.tenant_connection(ctx) as conn:
             rows = conn.execute(
                 """
@@ -231,7 +252,13 @@ class IngestionService:
                 """,
                 (document_id,),
             ).fetchall()
-            return [dict(r) for r in rows]
+            out = []
+            for r in rows:
+                item = dict(r)
+                item["section_path"] = mask_pii(str(item["section_path"])).text
+                item["content"] = mask_pii(str(item["content"])).text
+                out.append(item)
+            return out
 
     def delete_document(self, ctx: TenantContext, document_id: uuid.UUID) -> bool:
         """Delete a document (requires admin role enforced by PostgreSQL RLS)."""

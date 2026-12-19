@@ -1,16 +1,20 @@
-"""Idempotent multi-tenant seed data loader for demo & evaluation corpora."""
+"""Explicit CLI/test seed loader with per-user hashed passwords (never auto-runs in prod)."""
 
 from __future__ import annotations
 
 import json
+import os
+import secrets
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from copilot.config import get_settings
 from copilot.db import DatabaseManager
+from copilot.embeddings import create_embedder
 from copilot.ingestion import IngestionService
 from copilot.schemas import DocumentIngestRequest
-from copilot.security import TenantContext, UserRole, VisibilityTier
+from copilot.security import TenantContext, UserRole, VisibilityTier, hash_password
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SEED_DOCS_DIR = PROJECT_ROOT / "data" / "seed_docs"
@@ -59,9 +63,11 @@ def seed_tenants_and_docs(
     db: DatabaseManager,
     ingestion: IngestionService,
     docs_dir: Path = SEED_DOCS_DIR,
+    passwords_by_email: dict[str, str] | None = None,
 ) -> dict[str, dict[str, object]]:
-    """Create demo tenants/users and ingest all seed docs via tenant-scoped RLS."""
+    """Create sample tenants/users with hashed passwords and ingest seed docs via RLS."""
     summary: dict[str, dict[str, object]] = {}
+    generated_credentials: dict[str, str] = {}
 
     for tenant_spec in SEED_TENANTS:
         with db.admin_connection() as conn:
@@ -85,16 +91,35 @@ def seed_tenants_and_docs(
                     (tenant_id, user_spec.email),
                 ).fetchone()
                 if urow is None:
+                    raw_pw = (
+                        passwords_by_email[user_spec.email]
+                        if passwords_by_email and user_spec.email in passwords_by_email
+                        else secrets.token_urlsafe(16)
+                    )
+                    generated_credentials[f"{tenant_spec.slug}/{user_spec.email}"] = raw_pw
+                    pw_hash = hash_password(raw_pw)
                     user_id = uuid.uuid4()
                     conn.execute(
                         """
-                        INSERT INTO users (id, tenant_id, email, display_name, role)
-                        VALUES (%s, %s, %s, %s, %s)
+                        INSERT INTO users (id, tenant_id, email, display_name, role, password_hash)
+                        VALUES (%s, %s, %s, %s, %s, %s)
                         """,
-                        (user_id, tenant_id, user_spec.email, user_spec.display_name, user_spec.role),
+                        (
+                            user_id,
+                            tenant_id,
+                            user_spec.email,
+                            user_spec.display_name,
+                            user_spec.role,
+                            pw_hash,
+                        ),
                     )
                 else:
                     user_id = urow["id"]
+                    if passwords_by_email and user_spec.email in passwords_by_email:
+                        conn.execute(
+                            "UPDATE users SET password_hash = %s WHERE id = %s",
+                            (hash_password(passwords_by_email[user_spec.email]), user_id),
+                        )
 
                 if user_spec.role == "admin" and admin_ctx is None:
                     admin_ctx = TenantContext(
@@ -134,4 +159,36 @@ def seed_tenants_and_docs(
             "docs_processed": ingested_count,
         }
 
+    if generated_credentials:
+        summary["_generated_credentials"] = generated_credentials
     return summary
+
+
+def main() -> int:
+    """Explicitly seed local demo corpus when invoked directly (`python -m copilot.seed`)."""
+    settings = get_settings()
+    db = DatabaseManager(settings)
+    db.start()
+    try:
+        embedder = create_embedder(settings)
+        ingestion = IngestionService(db=db, embedder=embedder, settings=settings)
+        env_pw = os.environ.get("DEMO_SEED_PASSWORD")
+        pw_map = (
+            {u.email: env_pw for t in SEED_TENANTS for u in t.users} if env_pw else None
+        )
+        result = seed_tenants_and_docs(db=db, ingestion=ingestion, passwords_by_email=pw_map)
+        print("Seeded tenants and docs:")
+        for slug, info in result.items():
+            if slug == "_generated_credentials":
+                print("\nGenerated one-time dev credentials:")
+                for acct, pw in info.items():  # type: ignore[union-attr]
+                    print(f"  {acct} -> password: {pw}")
+            else:
+                print(f"  {slug}: {info}")
+    finally:
+        db.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

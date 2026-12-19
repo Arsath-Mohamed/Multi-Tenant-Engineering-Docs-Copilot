@@ -1,4 +1,4 @@
-"""Grounded RAG synthesis, citation validation, and chat persistence."""
+"""Grounded RAG synthesis, PII masking, citation validation, and tier-scoped chat history."""
 
 from __future__ import annotations
 
@@ -9,13 +9,16 @@ import uuid
 
 from copilot.config import Settings
 from copilot.db import DatabaseManager
+from copilot.pii import mask_pii
 from copilot.retrieval import HybridRetriever, extract_exact_identifiers
 from copilot.schemas import AskRequest, AskResponse, Citation, RetrievedChunk
-from copilot.security import TenantContext
+from copilot.security import TenantContext, VisibilityTier
 
 _CITE_TAG_RE = re.compile(r"\[S(\d+)\]")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 _WORD_RE = re.compile(r"[a-z0-9_]+")
+
+_TIER_RANK: dict[str, int] = {"public": 1, "internal": 2, "restricted": 3}
 
 _STOPWORDS = frozenset(
     {
@@ -49,6 +52,14 @@ _STOPWORDS = frozenset(
 )
 
 
+def _highest_tier(chunks: list[RetrievedChunk]) -> VisibilityTier:
+    best: VisibilityTier = "public"
+    for c in chunks:
+        if _TIER_RANK.get(c.visibility_tier, 1) > _TIER_RANK[best]:
+            best = c.visibility_tier  # type: ignore[assignment]
+    return best
+
+
 def verify_citations(answer: str, num_sources: int) -> bool:
     """Verify every [Sk] reference in answer resolves to a retrieved source."""
     refs = [int(m) for m in _CITE_TAG_RE.findall(answer)]
@@ -58,7 +69,7 @@ def verify_citations(answer: str, num_sources: int) -> bool:
 
 
 class CopilotRAGService:
-    """Coordinates hybrid retrieval, grounded synthesis, abstention, and audit logging."""
+    """Coordinates hybrid retrieval, grounded synthesis, PII redaction, and audit logging."""
 
     def __init__(
         self,
@@ -93,7 +104,6 @@ class CopilotRAGService:
             if top_vec < self.settings.min_vector_similarity and top_lex < 0.04:
                 return False
 
-        # Ensure at least one meaningful query token or exact technical code overlaps retrieved evidence
         q_tokens = {
             w for w in _WORD_RE.findall(question.lower()) if len(w) >= 3 and w not in _STOPWORDS
         }
@@ -103,7 +113,6 @@ class CopilotRAGService:
         )
 
         if enforce_identifier_gate and exact_codes:
-            # Abstain if none of the explicit technical identifiers appear in scoped chunks
             return any(code in combined_text for code in exact_codes)
 
         if not q_tokens:
@@ -214,8 +223,10 @@ class CopilotRAGService:
         use_or_fallback: bool = True,
         enforce_identifier_gate: bool = True,
     ) -> AskResponse:
-        """Execute tenant-isolated hybrid retrieval, grounded synthesis, and audit logging."""
+        """Execute tenant-isolated retrieval, PII masking, grounded synthesis, and tier-scoped chat logging."""
         t0 = time.perf_counter()
+        safe_question = mask_pii(req.question).text
+
         chunks, _retrieval_ms = self.retriever.search(
             ctx=ctx,
             query=req.question,
@@ -234,6 +245,7 @@ class CopilotRAGService:
         )
         abstained = False
         model_used = "extractive-grounded-v1"
+        turn_tier: VisibilityTier = "public"
 
         if not sufficient:
             abstained = True
@@ -245,17 +257,18 @@ class CopilotRAGService:
             citations: list[Citation] = []
             citations_valid = True
         else:
+            turn_tier = _highest_tier(chunks)
             citations = [
                 Citation(
                     ref=f"S{idx}",
                     chunk_id=c.chunk_id,
                     document_id=c.document_id,
                     external_id=c.external_id,
-                    title=c.title,
-                    section_path=c.section_path,
+                    title=mask_pii(c.title).text,
+                    section_path=mask_pii(c.section_path).text,
                     service=c.service,
                     visibility_tier=c.visibility_tier,
-                    excerpt=c.content[:260].replace("\n", " ").strip(),
+                    excerpt=mask_pii(c.content[:260].replace("\n", " ").strip()).text,
                     rrf_score=c.rrf_score,
                     vector_score=c.vector_score,
                     lexical_score=c.lexical_score,
@@ -265,24 +278,27 @@ class CopilotRAGService:
 
             if self.settings.llm_provider == "gemini" and self.settings.gemini_api_key:
                 try:
-                    answer, model_used = self._synthesize_gemini(req.question, chunks)
+                    answer, model_used = self._synthesize_gemini(safe_question, chunks)
                     if answer.startswith("INSUFFICIENT_EVIDENCE:"):
                         abstained = True
                         citations = []
                         citations_valid = True
+                        turn_tier = "public"
                     elif not verify_citations(answer, len(citations)):
-                        answer = self._synthesize_extractive(req.question, chunks)
+                        answer = self._synthesize_extractive(safe_question, chunks)
                         model_used = "extractive-grounded-fallback"
                         citations_valid = verify_citations(answer, len(citations))
                     else:
                         citations_valid = True
                 except Exception:
-                    answer = self._synthesize_extractive(req.question, chunks)
+                    answer = self._synthesize_extractive(safe_question, chunks)
                     model_used = "extractive-grounded-fallback"
                     citations_valid = verify_citations(answer, len(citations))
             else:
-                answer = self._synthesize_extractive(req.question, chunks)
+                answer = self._synthesize_extractive(safe_question, chunks)
                 citations_valid = verify_citations(answer, len(citations))
+
+            answer = mask_pii(answer).text
 
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
@@ -290,45 +306,59 @@ class CopilotRAGService:
             session_id = req.session_id
             if session_id is not None:
                 row = conn.execute(
-                    "SELECT id FROM chat_sessions WHERE id = %s",
+                    "SELECT id, max_visibility_tier FROM chat_sessions WHERE id = %s",
                     (session_id,),
                 ).fetchone()
                 if row is None:
                     session_id = None
+                else:
+                    existing_tier = row["max_visibility_tier"]
+                    next_tier = (
+                        turn_tier
+                        if _TIER_RANK[turn_tier] > _TIER_RANK.get(existing_tier, 1)
+                        else existing_tier
+                    )
+                    conn.execute(
+                        """
+                        UPDATE chat_sessions
+                        SET updated_at = now(), max_visibility_tier = %s
+                        WHERE id = %s
+                        """,
+                        (next_tier, session_id),
+                    )
 
             if session_id is None:
                 session_id = uuid.uuid4()
                 conn.execute(
                     """
-                    INSERT INTO chat_sessions (id, tenant_id, user_id, title)
-                    VALUES (%s, %s, %s, %s)
+                    INSERT INTO chat_sessions (id, tenant_id, user_id, title, max_visibility_tier)
+                    VALUES (%s, %s, %s, %s, %s)
                     """,
-                    (session_id, ctx.tenant_id, ctx.user_id, req.question[:80]),
-                )
-            else:
-                conn.execute(
-                    "UPDATE chat_sessions SET updated_at = now() WHERE id = %s",
-                    (session_id,),
+                    (session_id, ctx.tenant_id, ctx.user_id, safe_question[:80], turn_tier),
                 )
 
             conn.execute(
                 """
-                INSERT INTO chat_messages (id, tenant_id, session_id, role, content)
-                VALUES (%s, %s, %s, 'user', %s)
+                INSERT INTO chat_messages (
+                    id, tenant_id, session_id, user_id, role, content, max_visibility_tier
+                )
+                VALUES (%s, %s, %s, %s, 'user', %s, %s)
                 """,
-                (uuid.uuid4(), ctx.tenant_id, session_id, req.question),
+                (uuid.uuid4(), ctx.tenant_id, session_id, ctx.user_id, safe_question, turn_tier),
             )
             conn.execute(
                 """
                 INSERT INTO chat_messages (
-                    id, tenant_id, session_id, role, content, citations, retrieval_debug, abstained
+                    id, tenant_id, session_id, user_id, role, content,
+                    citations, retrieval_debug, abstained, max_visibility_tier
                 )
-                VALUES (%s, %s, %s, 'assistant', %s, %s::jsonb, %s::jsonb, %s)
+                VALUES (%s, %s, %s, %s, 'assistant', %s, %s::jsonb, %s::jsonb, %s, %s)
                 """,
                 (
                     uuid.uuid4(),
                     ctx.tenant_id,
                     session_id,
+                    ctx.user_id,
                     answer,
                     json.dumps([c.model_dump(mode="json") for c in citations]),
                     json.dumps(
@@ -340,6 +370,7 @@ class CopilotRAGService:
                         }
                     ),
                     abstained,
+                    turn_tier,
                 ),
             )
             conn.execute(
@@ -358,6 +389,7 @@ class CopilotRAGService:
                             "mode": req.mode,
                             "retrieved_count": len(chunks),
                             "citations_count": len(citations),
+                            "visibility_tier": turn_tier,
                             "latency_ms": latency_ms,
                         }
                     ),
@@ -366,7 +398,7 @@ class CopilotRAGService:
 
         return AskResponse(
             session_id=session_id,
-            question=req.question,
+            question=safe_question,
             answer=answer,
             abstained=abstained,
             citations=citations,

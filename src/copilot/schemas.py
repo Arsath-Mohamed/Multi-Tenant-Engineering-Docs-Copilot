@@ -17,6 +17,7 @@ RetrievalMode = Literal["hybrid", "vector", "lexical"]
 class LoginRequest(BaseModel):
     tenant_slug: str = Field(..., min_length=2, max_length=64)
     email: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=8, max_length=256)
 
 
 class TokenResponse(BaseModel):
@@ -31,12 +32,13 @@ class TokenResponse(BaseModel):
     role: UserRole
 
 
-class TenantSummary(BaseModel):
-    id: UUID
-    slug: str
-    name: str
-    plan: str
-    users: list[dict[str, str]] = Field(default_factory=list)
+class AuthenticatedIdentity(BaseModel):
+    tenant_id: UUID
+    tenant_slug: str
+    user_id: UUID
+    email: str
+    display_name: str
+    role: UserRole
 
 
 class CreateTenantRequest(BaseModel):
@@ -45,6 +47,22 @@ class CreateTenantRequest(BaseModel):
     plan: str = "enterprise"
     admin_email: str
     admin_name: str = "Tenant Admin"
+    admin_password: str = Field(..., min_length=12, max_length=256)
+
+
+class CreateUserRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    display_name: str = Field(..., min_length=2, max_length=120)
+    role: UserRole
+    password: str = Field(..., min_length=10, max_length=256)
+
+
+class UserSummary(BaseModel):
+    id: UUID
+    email: str
+    display_name: str
+    role: UserRole
+    created_at: datetime
 
 
 class DocumentIngestRequest(BaseModel):
@@ -65,6 +83,7 @@ class DocumentIngestResponse(BaseModel):
     status: Literal["created", "updated", "unchanged"]
     chunk_count: int
     content_hash: str
+    pii_redactions: dict[str, int] = Field(default_factory=dict)
 
 
 class DocumentSummary(BaseModel):

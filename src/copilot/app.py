@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from copilot.config import Settings, get_settings
+from copilot.config import Settings, get_settings, validate_security_settings
 from copilot.db import DatabaseManager
 from copilot.embeddings import create_embedder
 from copilot.ingestion import IngestionService
@@ -21,7 +21,9 @@ from copilot.schemas import (
     AskRequest,
     AskResponse,
     AuditLogEntry,
+    AuthenticatedIdentity,
     CreateTenantRequest,
+    CreateUserRequest,
     DocType,
     DocumentIngestRequest,
     DocumentIngestResponse,
@@ -29,15 +31,18 @@ from copilot.schemas import (
     LoginRequest,
     SearchRequest,
     SearchResponse,
-    TenantSummary,
     TokenResponse,
+    UserSummary,
 )
 from copilot.security import (
     TenantContext,
     VisibilityTier,
     create_access_token,
     get_tenant_context,
+    hash_password,
+    require_provisioning_key,
     require_roles,
+    verify_password,
 )
 from copilot.seed import seed_tenants_and_docs
 
@@ -48,6 +53,7 @@ REPORTS_DIR = Path(__file__).resolve().parents[2] / "evals" / "reports"
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application instance."""
     resolved_settings = settings or get_settings()
+    validate_security_settings(resolved_settings)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -75,7 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     application = FastAPI(
         title=resolved_settings.app_name,
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
     )
     application.state.settings = resolved_settings
@@ -110,44 +116,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "llm_provider": resolved_settings.llm_provider,
         }
 
-    @application.get("/api/v1/auth/tenants", response_model=list[TenantSummary])
-    def list_tenants_for_login(request: Request) -> list[TenantSummary]:
-        """List tenants and demo identities for login switcher (never exposes documents)."""
-        db: DatabaseManager = request.app.state.db
-        with db.admin_connection() as conn:
-            tenants = conn.execute(
-                "SELECT id, slug, name, plan FROM tenants ORDER BY slug ASC"
-            ).fetchall()
-            users = conn.execute(
-                "SELECT tenant_id, email, display_name, role FROM users ORDER BY role ASC, email ASC"
-            ).fetchall()
-        users_by_tenant: dict[uuid.UUID, list[dict[str, str]]] = {}
-        for u in users:
-            users_by_tenant.setdefault(u["tenant_id"], []).append(
-                {
-                    "email": u["email"],
-                    "display_name": u["display_name"],
-                    "role": u["role"],
-                }
-            )
-        return [
-            TenantSummary(
-                id=t["id"],
-                slug=t["slug"],
-                name=t["name"],
-                plan=t["plan"],
-                users=users_by_tenant.get(t["id"], []),
-            )
-            for t in tenants
-        ]
-
     @application.post("/api/v1/auth/login", response_model=TokenResponse)
     def login(payload: LoginRequest, request: Request) -> TokenResponse:
         db: DatabaseManager = request.app.state.db
         with db.admin_connection() as conn:
             row = conn.execute(
                 """
-                SELECT u.id AS user_id, u.email, u.display_name, u.role,
+                SELECT u.id AS user_id, u.email, u.display_name, u.role, u.password_hash,
                        t.id AS tenant_id, t.slug AS tenant_slug, t.name AS tenant_name
                 FROM users u
                 JOIN tenants t ON t.id = u.tenant_id
@@ -156,10 +131,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 (payload.tenant_slug, payload.email),
             ).fetchone()
 
-        if row is None:
+        if row is None or not verify_password(payload.password, row["password_hash"]):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Unknown tenant slug or user email",
+                detail="Invalid tenant slug, email, or password",
             )
 
         ctx = TenantContext(
@@ -186,10 +161,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             role=ctx.role,
         )
 
-    @application.post("/api/v1/tenants", response_model=TokenResponse, status_code=201)
+    @application.get("/api/v1/auth/me", response_model=AuthenticatedIdentity)
+    def auth_me(ctx: TenantContext = Depends(get_tenant_context)) -> AuthenticatedIdentity:
+        return AuthenticatedIdentity(
+            tenant_id=ctx.tenant_id,
+            tenant_slug=ctx.tenant_slug,
+            user_id=ctx.user_id,
+            email=ctx.email,
+            display_name=ctx.display_name,
+            role=ctx.role,
+        )
+
+    @application.post(
+        "/api/v1/tenants",
+        response_model=TokenResponse,
+        status_code=201,
+        dependencies=[Depends(require_provisioning_key)],
+    )
     def create_tenant(payload: CreateTenantRequest, request: Request) -> TokenResponse:
-        """Provision a new isolated tenant workspace and initial admin token."""
+        """Provision a new isolated tenant workspace (requires X-Provisioning-Key)."""
         db: DatabaseManager = request.app.state.db
+        pw_hash = hash_password(payload.admin_password)
         with db.admin_connection() as conn:
             exists = conn.execute(
                 "SELECT id FROM tenants WHERE slug = %s",
@@ -206,10 +198,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             conn.execute(
                 """
-                INSERT INTO users (id, tenant_id, email, display_name, role)
-                VALUES (%s, %s, %s, %s, 'admin')
+                INSERT INTO users (id, tenant_id, email, display_name, role, password_hash)
+                VALUES (%s, %s, %s, %s, 'admin', %s)
                 """,
-                (user_id, tenant_id, payload.admin_email, payload.admin_name),
+                (user_id, tenant_id, payload.admin_email, payload.admin_name, pw_hash),
             )
             conn.commit()
 
@@ -236,6 +228,57 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             display_name=payload.admin_name,
             role="admin",
         )
+
+    @application.get("/api/v1/users", response_model=list[UserSummary])
+    def list_tenant_users(
+        request: Request,
+        ctx: TenantContext = Depends(require_roles("admin")),
+    ) -> list[UserSummary]:
+        db: DatabaseManager = request.app.state.db
+        with db.tenant_connection(ctx) as conn:
+            rows = conn.execute(
+                "SELECT id, email, display_name, role, created_at FROM users ORDER BY email ASC"
+            ).fetchall()
+            return [UserSummary(**r) for r in rows]
+
+    @application.post("/api/v1/users", response_model=UserSummary, status_code=201)
+    def create_tenant_user(
+        payload: CreateUserRequest,
+        request: Request,
+        ctx: TenantContext = Depends(require_roles("admin")),
+    ) -> UserSummary:
+        db: DatabaseManager = request.app.state.db
+        pw_hash = hash_password(payload.password)
+        user_id = uuid.uuid4()
+        with db.tenant_connection(ctx) as conn:
+            existing = conn.execute(
+                "SELECT id FROM users WHERE tenant_id = %s AND lower(email) = lower(%s)",
+                (ctx.tenant_id, payload.email),
+            ).fetchone()
+            if existing is not None:
+                raise HTTPException(status_code=409, detail="User email already exists in tenant")
+            row = conn.execute(
+                """
+                INSERT INTO users (id, tenant_id, email, display_name, role, password_hash)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id, email, display_name, role, created_at
+                """,
+                (user_id, ctx.tenant_id, payload.email, payload.display_name, payload.role, pw_hash),
+            ).fetchone()
+            conn.execute(
+                """
+                INSERT INTO audit_logs (tenant_id, user_id, user_role, action, resource_type, resource_id, status, details)
+                VALUES (%s, %s, %s, 'create_user', 'user', %s, 'created', %s::jsonb)
+                """,
+                (
+                    ctx.tenant_id,
+                    ctx.user_id,
+                    ctx.role,
+                    str(user_id),
+                    json.dumps({"role": payload.role}),
+                ),
+            )
+            return UserSummary(**row)
 
     @application.get("/api/v1/documents", response_model=list[DocumentSummary])
     def list_documents(
@@ -352,11 +395,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request,
         ctx: TenantContext = Depends(get_tenant_context),
     ) -> list[dict[str, object]]:
+        """List chat sessions strictly isolated per tenant, user_id, and visibility tier via RLS."""
         db: DatabaseManager = request.app.state.db
         with db.tenant_connection(ctx) as conn:
             rows = conn.execute(
                 """
-                SELECT id, title, created_at, updated_at
+                SELECT id, title, max_visibility_tier, created_at, updated_at
                 FROM chat_sessions
                 ORDER BY updated_at DESC
                 LIMIT 25
@@ -370,11 +414,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request,
         ctx: TenantContext = Depends(get_tenant_context),
     ) -> list[dict[str, object]]:
+        """Return messages for caller's own session; returns 404 if owned by another user or higher tier."""
         db: DatabaseManager = request.app.state.db
         with db.tenant_connection(ctx) as conn:
+            sess = conn.execute(
+                "SELECT id FROM chat_sessions WHERE id = %s",
+                (session_id,),
+            ).fetchone()
+            if sess is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Chat session not found or denied by RLS",
+                )
             rows = conn.execute(
                 """
-                SELECT id, role, content, citations, retrieval_debug, abstained, created_at
+                SELECT id, role, content, citations, retrieval_debug, abstained, max_visibility_tier, created_at
                 FROM chat_messages
                 WHERE session_id = %s
                 ORDER BY created_at ASC
@@ -447,4 +501,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return application
 
 
-app = create_app()
+try:
+    app = create_app()
+except RuntimeError:
+    # Allow importing copilot.app for tests; create_app() / --factory fails closed if AUTH_SECRET is unset
+    app = None  # type: ignore[assignment]

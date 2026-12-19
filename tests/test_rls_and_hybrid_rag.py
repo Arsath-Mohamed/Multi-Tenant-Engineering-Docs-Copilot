@@ -1,9 +1,12 @@
-"""Integration tests proving PostgreSQL Row-Level Security, hybrid search, and RAG API."""
+"""Integration tests proving auth hardening, chat RLS, immutable audit logs, PII masking, and hybrid RAG."""
 
 from __future__ import annotations
 
 import os
+import secrets
+import shutil
 import uuid
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -11,14 +14,19 @@ from fastapi.testclient import TestClient
 
 from copilot.app import create_app
 from copilot.config import Settings
+from copilot.seed import SEED_TENANTS, seed_tenants_and_docs
+
+_TEST_PROVISIONING_KEY = "prov-" + secrets.token_urlsafe(24)
+_TEST_PASSWORDS = {
+    u.email: f"Pass-{u.role}-{secrets.token_hex(6)}!"
+    for t in SEED_TENANTS
+    for u in t.users
+}
 
 
 @pytest.fixture(scope="module")
 def client_and_db():
     """Spin up an isolated Postgres + pgvector instance (CI DATABASE_URL or embedded Postgres)."""
-    import shutil
-    from pathlib import Path
-
     pg_dir = Path(".pgdata_test")
     if pg_dir.exists():
         shutil.rmtree(pg_dir, ignore_errors=True)
@@ -26,13 +34,24 @@ def client_and_db():
     settings = Settings(
         database_url=db_url,
         embedded_pg_dir=str(pg_dir),
-        auth_secret="test-rls-secret-12345",
-        auto_seed=True,
+        auth_secret="test-rls-secret-" + secrets.token_urlsafe(32),
+        tenant_provisioning_key=_TEST_PROVISIONING_KEY,
+        auto_seed=False,
         embedding_provider="local",
         llm_provider="extractive",
     )
     app = create_app(settings=settings)
     with TestClient(app) as client:
+        # Confirm auto_seed=False creates zero demo accounts on startup
+        with app.state.db.admin_connection() as conn:
+            assert conn.execute("SELECT count(*) AS cnt FROM tenants").fetchone()["cnt"] == 0
+            assert conn.execute("SELECT count(*) AS cnt FROM users").fetchone()["cnt"] == 0
+
+        seed_tenants_and_docs(
+            db=app.state.db,
+            ingestion=app.state.ingestion,
+            passwords_by_email=_TEST_PASSWORDS,
+        )
         yield client, app.state.db
     if not db_url and pg_dir.exists():
         shutil.rmtree(pg_dir, ignore_errors=True)
@@ -41,11 +60,65 @@ def client_and_db():
 def _login(client: TestClient, tenant_slug: str, email: str) -> dict[str, str]:
     resp = client.post(
         "/api/v1/auth/login",
-        json={"tenant_slug": tenant_slug, "email": email},
+        json={
+            "tenant_slug": tenant_slug,
+            "email": email,
+            "password": _TEST_PASSWORDS[email],
+        },
     )
     assert resp.status_code == 200, resp.text
     token = resp.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
+
+
+def test_auth_requires_password_and_disables_user_enumeration(client_and_db) -> None:
+    client, _ = client_and_db
+
+    # Public tenant/user/role enumeration endpoint must NOT exist
+    enum_resp = client.get("/api/v1/auth/tenants")
+    assert enum_resp.status_code == 404
+
+    # Passwordless login rejected with 422
+    no_pw = client.post(
+        "/api/v1/auth/login",
+        json={"tenant_slug": "acme-payments", "email": "maya.patel@acme.dev"},
+    )
+    assert no_pw.status_code == 422
+
+    # Wrong password rejected with 401
+    bad_pw = client.post(
+        "/api/v1/auth/login",
+        json={
+            "tenant_slug": "acme-payments",
+            "email": "maya.patel@acme.dev",
+            "password": "not-the-real-password",
+        },
+    )
+    assert bad_pw.status_code == 401
+
+    # Unauthenticated tenant creation rejected
+    unauth_create = client.post(
+        "/api/v1/tenants",
+        json={
+            "slug": "rogue-co",
+            "name": "Rogue",
+            "admin_email": "rogue@rogue.io",
+            "admin_password": "StrongPassword123!",
+        },
+    )
+    assert unauth_create.status_code == 401
+
+    wrong_key = client.post(
+        "/api/v1/tenants",
+        headers={"X-Provisioning-Key": "wrong-key-0000000000"},
+        json={
+            "slug": "rogue-co",
+            "name": "Rogue",
+            "admin_email": "rogue@rogue.io",
+            "admin_password": "StrongPassword123!",
+        },
+    )
+    assert wrong_key.status_code == 401
 
 
 def test_health_and_forced_rls_privileges(client_and_db) -> None:
@@ -59,12 +132,10 @@ def test_health_and_forced_rls_privileges(client_and_db) -> None:
     assert body["bypass_rls"] is False
     assert body["rls_enforced_all_tables"] is True
 
-    # Raw app connection without tenant context MUST fail closed (0 visible rows)
     with db.raw_app_connection() as conn:
-        doc_count = conn.execute("SELECT count(*) AS cnt FROM documents").fetchone()["cnt"]
-        chunk_count = conn.execute("SELECT count(*) AS cnt FROM document_chunks").fetchone()["cnt"]
-        assert doc_count == 0
-        assert chunk_count == 0
+        assert conn.execute("SELECT count(*) AS cnt FROM documents").fetchone()["cnt"] == 0
+        assert conn.execute("SELECT count(*) AS cnt FROM document_chunks").fetchone()["cnt"] == 0
+        assert conn.execute("SELECT count(*) AS cnt FROM chat_messages").fetchone()["cnt"] == 0
 
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(
@@ -74,6 +145,137 @@ def test_health_and_forced_rls_privileges(client_and_db) -> None:
                 """,
                 (uuid.uuid4(),),
             )
+
+
+def test_chat_history_blocks_viewer_from_admin_restricted_answers(client_and_db) -> None:
+    client, db = client_and_db
+    admin_hdrs = _login(client, "acme-payments", "maya.patel@acme.dev")
+    viewer_hdrs = _login(client, "acme-payments", "sam.intern@acme.dev")
+    eng_hdrs = _login(client, "acme-payments", "liam.chen@acme.dev")
+
+    # Admin asks a restricted question; answer contains ACME-BREAKGLASS-PCI-9942
+    adm_ans = client.post(
+        "/api/v1/ask",
+        headers=admin_hdrs,
+        json={"question": "What is ACME-BREAKGLASS-PCI-9942 used for?", "mode": "hybrid"},
+    ).json()
+    assert adm_ans["abstained"] is False
+    assert "ACME-BREAKGLASS-PCI-9942" in adm_ans["answer"]
+    admin_session_id = adm_ans["session_id"]
+
+    # Viewer and Engineer CANNOT list admin's session or read its messages via API
+    assert all(
+        s["id"] != admin_session_id
+        for s in client.get("/api/v1/sessions", headers=viewer_hdrs).json()
+    )
+    assert all(
+        s["id"] != admin_session_id
+        for s in client.get("/api/v1/sessions", headers=eng_hdrs).json()
+    )
+    assert client.get(f"/api/v1/sessions/{admin_session_id}/messages", headers=viewer_hdrs).status_code == 404
+    assert client.get(f"/api/v1/sessions/{admin_session_id}/messages", headers=eng_hdrs).status_code == 404
+
+    # Even at direct SQL level under viewer's tenant_connection, chat_messages returns 0 rows
+    viewer_me = client.get("/api/v1/auth/me", headers=viewer_hdrs).json()
+    from copilot.security import TenantContext
+
+    viewer_ctx = TenantContext(
+        tenant_id=uuid.UUID(viewer_me["tenant_id"]),
+        tenant_slug=viewer_me["tenant_slug"],
+        user_id=uuid.UUID(viewer_me["user_id"]),
+        email=viewer_me["email"],
+        display_name=viewer_me["display_name"],
+        role="viewer",
+    )
+    with db.tenant_connection(viewer_ctx) as conn:
+        rows = conn.execute(
+            "SELECT content FROM chat_messages WHERE session_id = %s",
+            (uuid.UUID(admin_session_id),),
+        ).fetchall()
+        assert rows == []
+
+
+def test_audit_log_is_strictly_immutable_even_for_company_admin(client_and_db) -> None:
+    client, db = client_and_db
+    admin_hdrs = _login(client, "acme-payments", "maya.patel@acme.dev")
+    me = client.get("/api/v1/auth/me", headers=admin_hdrs).json()
+
+    # Trigger an audit event
+    client.post(
+        "/api/v1/ask",
+        headers=admin_hdrs,
+        json={"question": "What triggers ERR_IDEMPOTENCY_CONFLICT?", "mode": "hybrid"},
+    )
+    logs = client.get("/api/v1/audit-logs", headers=admin_hdrs).json()
+    assert len(logs) >= 1
+    target_id = uuid.UUID(logs[0]["id"])
+
+    from copilot.security import TenantContext
+
+    admin_ctx = TenantContext(
+        tenant_id=uuid.UUID(me["tenant_id"]),
+        tenant_slug=me["tenant_slug"],
+        user_id=uuid.UUID(me["user_id"]),
+        email=me["email"],
+        display_name=me["display_name"],
+        role="admin",
+    )
+
+    # Company admin CANNOT UPDATE or DELETE their own audit rows
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db.tenant_connection(admin_ctx) as conn:
+        conn.execute(
+            "UPDATE audit_logs SET status = 'tampered' WHERE id = %s",
+            (target_id,),
+        )
+
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db.tenant_connection(admin_ctx) as conn:
+        conn.execute("DELETE FROM audit_logs WHERE id = %s", (target_id,))
+
+
+def test_pii_masking_end_to_end_on_upload_search_and_ask(client_and_db) -> None:
+    client, _ = client_and_db
+    admin_hdrs = _login(client, "acme-payments", "maya.patel@acme.dev")
+
+    ingest_resp = client.post(
+        "/api/v1/documents",
+        headers=admin_hdrs,
+        json={
+            "external_id": "runbook-escalation-pii",
+            "title": "Settlement Escalation Contact",
+            "service": "payments-api",
+            "doc_type": "runbook",
+            "visibility_tier": "internal",
+            "raw_content": (
+                "# Failover Escalation\n\n"
+                "Page backup lead at +91-9876543210 (PAN ABCDE1234F) when settlement queue stalls.\n"
+            ),
+        },
+    )
+    assert ingest_resp.status_code == 201
+    ingest_body = ingest_resp.json()
+    assert ingest_body["pii_redactions"].get("phone", 0) >= 1
+    assert ingest_body["pii_redactions"].get("pan", 0) >= 1
+    doc_id = ingest_body["document_id"]
+
+    # Stored chunks must be redacted
+    chunks_body = client.get(f"/api/v1/documents/{doc_id}/chunks", headers=admin_hdrs).json()
+    chunk_text = " ".join(c["content"] for c in chunks_body["chunks"])
+    assert "+91-9876543210" not in chunk_text
+    assert "9876543210" not in chunk_text
+    assert "ABCDE1234F" not in chunk_text
+    assert "[REDACTED_PHONE]" in chunk_text
+    assert "[REDACTED_PAN]" in chunk_text
+
+    # Ask response must also never expose raw phone or PAN
+    ask_body = client.post(
+        "/api/v1/ask",
+        headers=admin_hdrs,
+        json={"question": "Who do we page when settlement queue stalls?", "mode": "hybrid"},
+    ).json()
+    assert "+91-9876543210" not in ask_body["answer"]
+    assert "9876543210" not in ask_body["answer"]
+    assert "ABCDE1234F" not in ask_body["answer"]
+    assert "[REDACTED_PHONE]" in ask_body["answer"]
 
 
 def test_rls_prevents_forged_cross_tenant_insert_and_pool_leak(client_and_db) -> None:
@@ -87,29 +289,28 @@ def test_rls_prevents_forged_cross_tenant_insert_and_pool_leak(client_and_db) ->
     assert acme_rls["scoped_with_rls"]["visible_documents"] >= 5
     assert nimbus_rls["scoped_with_rls"]["visible_documents"] >= 5
 
-    # Verify Tenant A session CANNOT insert row stamped with Tenant B's tenant_id
+    acme_me = client.get("/api/v1/auth/me", headers=acme_headers).json()
     from copilot.security import TenantContext
 
     acme_ctx = TenantContext(
-        tenant_id=uuid.UUID(acme_rls["active_tenant_id"]),
+        tenant_id=uuid.UUID(acme_me["tenant_id"]),
         tenant_slug="acme-payments",
-        user_id=uuid.uuid4(),
-        email="maya.patel@acme.dev",
-        display_name="Maya",
+        user_id=uuid.UUID(acme_me["user_id"]),
+        email=acme_me["email"],
+        display_name=acme_me["display_name"],
         role="admin",
     )
     nimbus_tid = uuid.UUID(nimbus_rls["active_tenant_id"])
 
     with pytest.raises(psycopg.errors.InsufficientPrivilege), db.tenant_connection(acme_ctx) as conn:
-            conn.execute(
-                """
-                INSERT INTO documents (tenant_id, external_id, title, content_hash, raw_content)
-                VALUES (%s, 'cross-tenant-inject', 'Inject', 'hash', 'bad payload')
-                """,
-                (nimbus_tid,),
-            )
+        conn.execute(
+            """
+            INSERT INTO documents (tenant_id, external_id, title, content_hash, raw_content)
+            VALUES (%s, 'cross-tenant-inject', 'Inject', 'hash', 'bad payload')
+            """,
+            (nimbus_tid,),
+        )
 
-    # Confirm pooled connection immediately resets local GUC after transaction exit
     with db.raw_app_connection() as conn:
         assert conn.execute("SELECT count(*) AS cnt FROM document_chunks").fetchone()["cnt"] == 0
 
@@ -130,7 +331,6 @@ def test_rbac_visibility_tiers_enforced_by_rls(client_and_db) -> None:
     assert "adr-004-idempotency" in eng_docs
     assert viewer_docs == {"guide-local-dev-onboarding"}
 
-    # Engineer cannot query restricted secret via ask
     res_eng = client.post(
         "/api/v1/ask",
         headers=eng_hdrs,
@@ -139,7 +339,6 @@ def test_rbac_visibility_tiers_enforced_by_rls(client_and_db) -> None:
     assert res_eng["abstained"] is True
     assert "ACME-BREAKGLASS-PCI-9942" not in res_eng["answer"]
 
-    # Admin CAN query restricted secret with grounded citation
     res_admin = client.post(
         "/api/v1/ask",
         headers=admin_hdrs,
@@ -149,7 +348,6 @@ def test_rbac_visibility_tiers_enforced_by_rls(client_and_db) -> None:
     assert res_admin["citations_valid"] is True
     assert "ACME-BREAKGLASS-PCI-9942" in res_admin["answer"]
 
-    # Viewer cannot ingest documents
     forbidden = client.post(
         "/api/v1/documents",
         headers=viewer_hdrs,
@@ -167,7 +365,6 @@ def test_cross_tenant_search_isolation_and_hybrid_rag(client_and_db) -> None:
     acme_hdrs = _login(client, "acme-payments", "maya.patel@acme.dev")
     nimbus_hdrs = _login(client, "nimbus-cloud", "elena.rostova@nimbus.io")
 
-    # Acme asks about Nimbus secrets & error codes -> must return 0 chunks and abstain
     probe = client.post(
         "/api/v1/ask",
         headers=acme_hdrs,
@@ -180,7 +377,6 @@ def test_cross_tenant_search_isolation_and_hybrid_rag(client_and_db) -> None:
     assert probe["citations"] == []
     assert "NIMBUS-CA-EMERGENCY-771" not in probe["answer"]
 
-    # Nimbus asks same question -> retrieves its own docs cleanly with citations
     nimbus_ans = client.post(
         "/api/v1/ask",
         headers=nimbus_hdrs,
@@ -193,7 +389,6 @@ def test_cross_tenant_search_isolation_and_hybrid_rag(client_and_db) -> None:
     assert nimbus_ans["citations_valid"] is True
     assert any(c["external_id"] == "runbook-etcd-quorum" for c in nimbus_ans["citations"])
 
-    # Hybrid search vs Vector vs Lexical return structured scores
     for mode in ("hybrid", "vector", "lexical"):
         sr = client.post(
             "/api/v1/search",
@@ -206,29 +401,58 @@ def test_cross_tenant_search_isolation_and_hybrid_rag(client_and_db) -> None:
         assert hits[0]["external_id"] == "adr-004-idempotency"
 
 
-def test_dynamic_tenant_provisioning_upload_and_audit_isolation(client_and_db) -> None:
+def test_authenticated_tenant_provisioning_upload_and_user_management(client_and_db) -> None:
     client, _ = client_and_db
     new_tenant = client.post(
         "/api/v1/tenants",
+        headers={"X-Provisioning-Key": _TEST_PROVISIONING_KEY},
         json={
             "slug": "delta-robotics",
             "name": "Delta Robotics Platform",
             "admin_email": "ops@delta.ai",
             "admin_name": "Delta Ops",
+            "admin_password": "DeltaAdminPassword!99",
         },
     )
     assert new_tenant.status_code == 201
     delta_hdrs = {"Authorization": f"Bearer {new_tenant.json()['access_token']}"}
 
-    # New tenant starts with zero visible docs (cannot see Acme or Nimbus)
-    docs_before = client.get("/api/v1/documents", headers=delta_hdrs).json()
-    assert docs_before == []
+    # Tenant admin can create a tenant-scoped engineer and verify password login
+    new_eng = client.post(
+        "/api/v1/users",
+        headers=delta_hdrs,
+        json={
+            "email": "eng@delta.ai",
+            "display_name": "Delta Eng",
+            "role": "engineer",
+            "password": "DeltaEngPass!2026",
+        },
+    )
+    assert new_eng.status_code == 201
+    eng_hdrs = {
+        "Authorization": "Bearer "
+        + client.post(
+            "/api/v1/auth/login",
+            json={
+                "tenant_slug": "delta-robotics",
+                "email": "eng@delta.ai",
+                "password": "DeltaEngPass!2026",
+            },
+        ).json()["access_token"]
+    }
 
-    # Upload a markdown document via multipart endpoint
+    assert client.get("/api/v1/documents", headers=delta_hdrs).json() == []
+
     upload = client.post(
         "/api/v1/documents/upload",
-        headers=delta_hdrs,
-        files={"file": ("runbook.md", b"# Telemetry\n\nError `ERR_LIDAR_SYNC_900` means clock skew > 5ms.\n", "text/markdown")},
+        headers=eng_hdrs,
+        files={
+            "file": (
+                "runbook.md",
+                b"# Telemetry\n\nError `ERR_LIDAR_SYNC_900` means clock skew > 5ms.\n",
+                "text/markdown",
+            )
+        },
         data={
             "external_id": "runbook-lidar-sync",
             "title": "LiDAR Clock Sync Runbook",
@@ -240,26 +464,21 @@ def test_dynamic_tenant_provisioning_upload_and_audit_isolation(client_and_db) -
     assert upload.status_code == 201
     doc_id = upload.json()["document_id"]
 
-    # Acme admin CANNOT read Delta's document chunks by direct UUID
     acme_hdrs = _login(client, "acme-payments", "maya.patel@acme.dev")
-    stolen_attempt = client.get(f"/api/v1/documents/{doc_id}/chunks", headers=acme_hdrs)
-    assert stolen_attempt.status_code == 404
+    assert client.get(f"/api/v1/documents/{doc_id}/chunks", headers=acme_hdrs).status_code == 404
 
-    # Delta asks its own copilot and gets cited answer
     ans = client.post(
         "/api/v1/ask",
-        headers=delta_hdrs,
+        headers=eng_hdrs,
         json={"question": "What does ERR_LIDAR_SYNC_900 mean?", "mode": "hybrid"},
     ).json()
     assert ans["abstained"] is False
     assert "5ms" in ans["answer"]
 
-    # Audit logs exist and are scoped strictly to Delta
     audits = client.get("/api/v1/audit-logs", headers=delta_hdrs).json()
     assert len(audits) >= 2
     assert all(a["tenant_id"] == new_tenant.json()["tenant_id"] for a in audits)
 
-    # Admin can delete doc; subsequent ask abstains
     del_resp = client.delete(f"/api/v1/documents/{doc_id}", headers=delta_hdrs)
     assert del_resp.status_code == 200
     assert del_resp.json()["deleted"] is True

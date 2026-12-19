@@ -8,16 +8,16 @@ A production-grade multi-tenant Engineering Documentation Copilot built with **F
 
 ```mermaid
 flowchart LR
-    U["Tenant User (Bearer HS256 JWT)"] --> API["FastAPI API + Web Console"]
-    API --> AUTH["Verify tenant_id & role"]
+    U["Tenant User (Email + Password -> HS256 JWT)"] --> API["FastAPI API + Login UI"]
+    API --> AUTH["Verify tenant_id, user_id & role + PII Masking"]
     AUTH --> POOL["psycopg Pool (non-superuser copilot_app)"]
-    POOL --> TX["BEGIN; SET LOCAL app.current_tenant_id & app.current_user_role"]
-    TX --> RLS["PostgreSQL Forced RLS Policies (documents, document_chunks, audit_logs, chat_*)"]
+    POOL --> TX["BEGIN; SET LOCAL tenant_id, user_id & user_role"]
+    TX --> RLS["PostgreSQL Forced RLS (Docs, Per-User/Tier Chat, Immutable Audit)"]
     RLS --> VEC["pgvector HNSW Cosine Search"]
     RLS --> FTS["tsvector GIN + Exact Identifier / Trigram Boost"]
     VEC --> RRF["Reciprocal Rank Fusion (RRF)"]
     FTS --> RRF
-    RRF --> RAG["Grounded Synthesis + Citation Verifier + Abstention Guardrail"]
+    RRF --> RAG["Grounded Synthesis + Citation Verifier + PII Output Masking"]
     RAG --> RESP["Cited Answer [S1..Sn] + Score Breakdown"]
 ```
 
@@ -25,13 +25,14 @@ flowchart LR
 
 ## Key Capabilities
 
-1. **Fail-Closed PostgreSQL Row-Level Security (RLS)**
-   - Runs application queries under a dedicated non-superuser role (`copilot_app` with `NOSUPERUSER NOBYPASSRLS`).
-   - Enforces `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` across all 8 tenant-scoped tables (`tenants`, `users`, `documents`, `document_chunks`, `chat_sessions`, `chat_messages`, `audit_logs`, `eval_runs`).
-   - Binds tenant & role context strictly inside transaction-local GUCs (`set_config(..., true)`) so pooled connections never leak tenant state across requests and unset contexts fail closed (`0` rows).
-   - Combines tenant isolation with **intra-tenant RBAC visibility tiers** (`public`, `internal`, `restricted` enforced directly inside SQL RLS policies for `admin`, `engineer`, and `viewer`).
+1. **Fail-Closed Authentication, PostgreSQL Row-Level Security (RLS) & Immutability**
+   - **Password-authenticated login & fail-closed secrets**: PBKDF2-HMAC-SHA256 (`600,000` iterations) password verification, no public user/role enumeration endpoint, `TENANT_PROVISIONING_KEY`-gated tenant onboarding (`POST /api/v1/tenants`), fail-closed `AUTH_SECRET` validation (`>= 32` chars, rejects placeholders), and `AUTO_SEED=false` by default.
+   - **Non-superuser DB role & forced RLS**: Runs queries under `copilot_app` (`NOSUPERUSER NOBYPASSRLS`) with `FORCE ROW LEVEL SECURITY` across all 8 tenant-scoped tables and transaction-local `app.current_tenant_id`, `app.current_user_id`, and `app.current_user_role`.
+   - **Per-user + per-tier chat isolation**: `chat_sessions` and `chat_messages` enforce both `user_id = app_current_user_id()` and `app_can_read_tier(max_visibility_tier)` in PostgreSQL RLS so lower-role users can never open an admin's restricted chat history.
+   - **Immutable append-only audit log**: `audit_logs` revokes `UPDATE`/`DELETE` from `copilot_app`, enforces `SELECT`/`INSERT`-only RLS policies, and attaches a `BEFORE UPDATE OR DELETE` PostgreSQL trigger (`trg_audit_logs_immutable`) blocking any mutation even by admins.
 
-2. **Structure-Aware Chunking & Hybrid Search (`pgvector` + `FTS` + Exact Code Boost + RRF)**
+2. **PII Redaction, Structure-Aware Chunking & Hybrid Search (`pgvector` + `FTS` + RRF)**
+   - **Automatic PII masking**: Scrubs Indian (`+91`) and international phone numbers, Indian PAN (`ABCDE1234F`), Aadhaar, SSN, Luhn-validated cards, emails, and API tokens at both ingestion and retrieval/response time (`[REDACTED_PHONE]`, `[REDACTED_PAN]`, etc.) while preserving technical error codes and dates.
    - Splits Markdown/engineering specs by heading hierarchy (`section_path`) while keeping fenced code blocks intact.
    - Fuses dense semantic similarity (`pgvector` HNSW cosine distance) and lexical ranking (`ts_rank_cd` over weighted `tsvector` + exact identifier `ILIKE` + `pg_trgm` `word_similarity`) via Reciprocal Rank Fusion:
      $$\text{RRF}(d) = \frac{w_{\text{vec}}}{k + r_{\text{vec}}(d)} + \frac{w_{\text{lex}}}{k + r_{\text{lex}}(d)}$$
@@ -113,16 +114,18 @@ GEMINI_API_KEY=your-key-here
 │   └── 002_rls.sql                # copilot_app grants + forced RLS policies & RBAC tiers
 ├── src/copilot/
 │   ├── app.py                     # FastAPI server, auth, documents, search, ask, RLS status
-│   ├── config.py                  # Pydantic settings
+│   ├── config.py                  # Fail-closed settings & AUTH_SECRET validation
 │   ├── db.py                      # Database lifecycle, migrations, transaction-local RLS pool
-│   ├── security.py                # HS256 JWT tokens & role guards
+│   ├── pii.py                     # PII & secret redaction (+91 phones, PAN, Aadhaar, cards, emails)
+│   ├── security.py                # PBKDF2 password hashing, HS256 JWT tokens, provisioning & RBAC guards
 │   ├── chunking.py                # Heading & code-fence-aware engineering doc chunker
 │   ├── embeddings.py              # LocalTechnicalEmbedder & GeminiEmbedder
-│   ├── ingestion.py               # Idempotent tenant-scoped document indexing
+│   ├── ingestion.py               # PII-masked tenant-scoped document indexing
 │   ├── retrieval.py               # pgvector + FTS + exact code + RRF hybrid retriever
-│   ├── rag.py                     # Grounded synthesis, citation verification, abstention
-│   ├── seed.py                    # Two-tenant demo corpus loader
-│   └── static/index.html          # Interactive single-page web console
+│   ├── rag.py                     # Grounded synthesis, citation verification, tier-scoped chat
+│   ├── seed.py                    # Explicit CLI demo corpus loader (disabled by default)
+│   └── static/index.html          # Authenticated single-page web console
+├── scripts/demo_walkthrough.py    # Automated 2-minute security + RAG walkthrough
 ├── data/seed_docs/                # Acme Payments & Nimbus Cloud engineering corpora
 ├── evals/                         # Golden evaluation dataset, metrics & CI gate runner
 ├── tests/                         # Unit tests & adversarial PostgreSQL RLS integration tests

@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT NOT NULL,
     display_name TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('admin', 'engineer', 'viewer')),
+    password_hash TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (tenant_id, email)
 );
@@ -80,6 +81,8 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     title TEXT NOT NULL DEFAULT 'Engineering Copilot Session',
+    max_visibility_tier TEXT NOT NULL DEFAULT 'public'
+        CHECK (max_visibility_tier IN ('public', 'internal', 'restricted')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -88,16 +91,19 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     session_id UUID NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content TEXT NOT NULL,
     citations JSONB NOT NULL DEFAULT '[]'::jsonb,
     retrieval_debug JSONB NOT NULL DEFAULT '{}'::jsonb,
     abstained BOOLEAN NOT NULL DEFAULT false,
+    max_visibility_tier TEXT NOT NULL DEFAULT 'public'
+        CHECK (max_visibility_tier IN ('public', 'internal', 'restricted')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_chat_sessions_tenant ON chat_sessions (tenant_id, updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages (tenant_id, session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_tenant_user ON chat_sessions (tenant_id, user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages (tenant_id, user_id, session_id, created_at);
 
 CREATE TABLE IF NOT EXISTS audit_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

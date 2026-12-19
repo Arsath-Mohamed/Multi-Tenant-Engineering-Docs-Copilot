@@ -1,4 +1,4 @@
-"""Application configuration loaded from environment variables."""
+"""Application configuration loaded from environment variables with fail-closed security."""
 
 from __future__ import annotations
 
@@ -7,6 +7,15 @@ from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_WEAK_SECRET_FRAGMENTS = (
+    "change-me",
+    "dev-only",
+    "insecure",
+    "placeholder",
+    "secret-key",
+    "example",
+)
 
 
 class Settings(BaseSettings):
@@ -28,13 +37,19 @@ class Settings(BaseSettings):
         description="Non-superuser Postgres connection URI (copilot_app) used for RLS-enforced queries.",
     )
     app_db_user: str = "copilot_app"
-    app_db_password: str = "copilot_app_dev_password"
+    app_db_password: str = ""
     embedded_pg_dir: str = ".pgdata"
 
-    # Security & multi-tenancy
-    auth_secret: str = "dev-only-insecure-secret-change-in-production"
+    # Security & multi-tenancy (fail-closed: must be explicitly configured)
+    auth_secret: str = Field(
+        default="",
+        description="HMAC-SHA256 signing secret (>= 32 chars). Must be explicitly provided.",
+    )
     token_ttl_seconds: int = 86400
-    allow_dev_tenant_header: bool = False
+    tenant_provisioning_key: str = Field(
+        default="",
+        description="Admin provisioning key required for POST /api/v1/tenants. Empty disables public tenant creation.",
+    )
 
     # Embedding & generation providers
     embedding_provider: Literal["local", "gemini"] = "local"
@@ -57,10 +72,24 @@ class Settings(BaseSettings):
     chunk_max_chars: int = 1100
     chunk_overlap_chars: int = 180
 
-    # App server
+    # App server (fail-closed: never auto-seed demo admin accounts on startup)
     app_name: str = "Multi-Tenant Engineering Docs Copilot"
-    auto_seed: bool = True
+    auto_seed: bool = False
     log_level: str = "INFO"
+
+
+def validate_security_settings(settings: Settings) -> None:
+    """Fail closed if AUTH_SECRET is missing, short, or uses a known weak/default value."""
+    secret = (settings.auth_secret or "").strip()
+    if len(secret) < 32:
+        raise RuntimeError(
+            "AUTH_SECRET must be explicitly set to a strong secret of at least 32 characters."
+        )
+    low = secret.lower()
+    if any(frag in low for frag in _WEAK_SECRET_FRAGMENTS):
+        raise RuntimeError(
+            "AUTH_SECRET uses a disallowed weak/placeholder pattern. Generate a random secret."
+        )
 
 
 @lru_cache(maxsize=1)

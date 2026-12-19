@@ -1,37 +1,37 @@
 # 2-Minute Demo Script — Multi-Tenant Engineering Docs Copilot
 
-Run the app with one command:
+Run locally with one command (generates fresh `.env` secrets automatically on first boot; pass `-SeedDemo` / `SEED_DEMO=1` only if you want sample tenants & generated one-time passwords):
 
 ```powershell
-# Windows (zero external DB needed)
-.\run.ps1
-# Or Docker Compose (PostgreSQL 16 + pgvector)
-docker compose up --build
+# Windows (with sample demo accounts & one-time generated passwords printed to console):
+.\run.ps1 -SeedDemo
+
+# Or run the automated security + RAG walkthrough directly:
+.\.venv\Scripts\python.exe scripts\demo_walkthrough.py
 ```
 
-Open `http://127.0.0.1:8000` (or run `python scripts/demo_walkthrough.py` for an automated terminal walkthrough).
+Open `http://127.0.0.1:8000` and sign in with `Tenant Slug`, `Email`, and `Password`.
 
 ---
 
-## 0:00 – 0:25 | Architecture & Fail-Closed PostgreSQL RLS
-1. Open the **PostgreSQL RLS & Evals** tab (`http://127.0.0.1:8000`).
-2. Highlight that queries execute under the non-superuser role `copilot_app` (`is_superuser = false`, `bypass_rls = false`) with `FORCE ROW LEVEL SECURITY` enabled on all 8 tables.
-3. Point to the live comparison card:
-   - **Unset context**: `0 docs / 0 chunks` (fail-closed)
-   - **Scoped tenant context**: `5 docs / N chunks`
+## 0:00 – 0:25 | Password Auth, Fail-Closed RLS & Immutable Audit Logs
+1. Sign in via `POST /api/v1/auth/login` (requiring PBKDF2-SHA256 verified password; no user enumeration endpoint exists).
+2. Open the **PostgreSQL RLS & Evals** tab.
+3. Show:
+   - Role `copilot_app` (`is_superuser = false`, `bypass_rls = false`), `FORCE ROW LEVEL SECURITY` on all 8 tables, and `0` rows returned without tenant context.
+   - `audit_logs` is append-only (`REVOKE UPDATE/DELETE`, no `UPDATE/DELETE` RLS policy, plus trigger `trg_audit_logs_immutable`).
 
-## 0:25 – 0:55 | Hybrid Search (`pgvector` + FTS + Exact Code + RRF)
-1. Switch to **Copilot & Hybrid Search** as `Acme Payments Engineering` (`Maya Patel [admin]`).
-2. Click **`Acme: ERR_IDEMPOTENCY_CONFLICT`**.
-3. Show the grounded response with `[S1]` inline citations and inspect the right-hand **RRF Breakdown** (`rrf`, `vec`, `lex` scores) and `< 10 ms` retrieval latency.
+## 0:25 – 0:55 | Hybrid Search & Automatic PII Masking
+1. Open **Docs & Ingestion** and ingest text containing `+91-9876543210` and PAN `ABCDE1234F`.
+2. Show `pii_redactions` count returned on ingestion and confirm `[REDACTED_PHONE]` / `[REDACTED_PAN]` appear in both stored chunks and `/api/v1/ask` responses.
+3. Run a hybrid query (`ERR_IDEMPOTENCY_CONFLICT`) and inspect `[S1]` citations and `rrf` / `vec` / `lex` scores.
 
-## 0:55 – 1:30 | Intra-Tenant RBAC & Cross-Tenant Isolation Proof
-1. Switch the Identity dropdown from `Maya Patel [admin]` to `Liam Chen [engineer]` and click **`Acme Restricted: PCI HSM key`**.
-   - Postgres RLS blocks `sec-vault-pci-rotation` (`restricted`), so the copilot abstains cleanly without leaking `ACME-BREAKGLASS-PCI-9942`.
-2. Switch back to `Maya Patel [admin]` and click **`Cross-Tenant Probe`** (asking about Nimbus's `NIMBUS-CA-EMERGENCY-771` and `ERR_ETCD_MVCC_SPACE_EXCEEDED`).
-   - Returns `0` Nimbus chunks and cleanly abstains.
-3. Switch Tenant to `Nimbus Cloud Control Plane` and click **`Nimbus: etcd quorum loss`** — Nimbus retrieves its own runbooks cleanly.
+## 0:55 – 1:30 | Per-User + Per-Tier Chat RLS & Cross-Tenant Isolation
+1. Ask a restricted question as an `admin` (`ACME-BREAKGLASS-PCI-9942`), note the `session_id`.
+2. Sign in as a `viewer` in the same tenant:
+   - Restricted docs are invisible, and `GET /api/v1/sessions/{session_id}/messages` returns `404` (enforced by PostgreSQL RLS checking `user_id` and `max_visibility_tier`).
+3. Probe across tenants (`nimbus-cloud` asking about `acme-payments`) — returns `0` chunks and abstains cleanly.
 
-## 1:30 – 2:00 | RAG Evals & CI Quality Gate
-1. Return to **PostgreSQL RLS & Evals** and show the **RAG Evaluation Suite Benchmark** table (`Hit Rate@5 = 1.000`, `MRR = 1.000`, `Abstention Acc = 1.000`, `Cross-Tenant Leakage = 0.0%`) vs baseline ablations.
-2. Mention `.github/workflows/ci.yml` runs `ruff`, `pytest` (including adversarial RLS tests), and `evals.runner --ci` against `pgvector/pgvector:pg16` on every push.
+## 1:30 – 2:00 | RAG Eval Benchmark & CI Quality Gate
+1. View the **Before vs. After** benchmark table (`Hit Rate@5 = 1.000`, `Abstention Acc = 1.000`, `Cross-Tenant Leakage = 0.0%`).
+2. Highlight `.github/workflows/ci.yml` verifying Ruff, adversarial security & RLS tests, eval gates, and Docker build against `pgvector/pgvector:pg16`.
