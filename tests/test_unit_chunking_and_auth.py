@@ -100,19 +100,24 @@ def test_password_hashing_and_jwt_security() -> None:
     assert time.time() > 0
 
 
-def test_fail_closed_security_defaults() -> None:
-    defaults = Settings()
+def test_fail_closed_security_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    for var in ("AUTH_SECRET", "TENANT_PROVISIONING_KEY", "APP_DB_PASSWORD", "AUTO_SEED"):
+        monkeypatch.delenv(var, raising=False)
+
+    defaults = Settings(_env_file=None)
     assert defaults.auto_seed is False
     assert defaults.auth_secret == ""
     assert defaults.tenant_provisioning_key == ""
     assert defaults.app_db_password == ""
 
     with pytest.raises(RuntimeError):
-        validate_security_settings(Settings(auth_secret=""))
+        validate_security_settings(Settings(_env_file=None, auth_secret=""))
     with pytest.raises(RuntimeError):
-        validate_security_settings(Settings(auth_secret="dev-only-insecure-secret-change-in-production"))
+        validate_security_settings(
+            Settings(_env_file=None, auth_secret="dev-only-insecure-secret-change-in-production")
+        )
     with pytest.raises(RuntimeError):
-        validate_security_settings(Settings(auth_secret="too-short"))
+        validate_security_settings(Settings(_env_file=None, auth_secret="too-short"))
 
 
 def test_pii_masking_for_indian_phone_pan_and_preserved_error_codes() -> None:
