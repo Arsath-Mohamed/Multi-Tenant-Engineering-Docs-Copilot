@@ -35,6 +35,7 @@ from copilot.schemas import (
     UserSummary,
 )
 from copilot.security import (
+    LoginRateLimiter,
     TenantContext,
     VisibilityTier,
     create_access_token,
@@ -42,7 +43,7 @@ from copilot.security import (
     hash_password,
     require_provisioning_key,
     require_roles,
-    verify_password,
+    verify_password_constant_work,
 )
 from copilot.seed import seed_tenants_and_docs
 
@@ -70,6 +71,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.ingestion = ingestion
         application.state.retriever = retriever
         application.state.rag = rag
+        application.state.login_limiter = LoginRateLimiter(
+            max_attempts=resolved_settings.login_max_attempts,
+            ip_max_attempts=resolved_settings.login_ip_max_attempts,
+            window_seconds=resolved_settings.login_window_seconds,
+            lockout_seconds=resolved_settings.login_lockout_seconds,
+        )
 
         if resolved_settings.auto_seed:
             seed_tenants_and_docs(db=db, ingestion=ingestion)
@@ -118,6 +125,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.post("/api/v1/auth/login", response_model=TokenResponse)
     def login(payload: LoginRequest, request: Request) -> TokenResponse:
+        limiter: LoginRateLimiter = request.app.state.login_limiter
+        client_ip = request.client.host if request.client else "unknown"
+        retry_after = limiter.check_allowed(client_ip, payload.tenant_slug, payload.email)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed login attempts. Try again later.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
         db: DatabaseManager = request.app.state.db
         with db.admin_connection() as conn:
             row = conn.execute(
@@ -131,11 +148,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 (payload.tenant_slug, payload.email),
             ).fetchone()
 
-        if row is None or not verify_password(payload.password, row["password_hash"]):
+        stored_hash = row["password_hash"] if row is not None else None
+        if not verify_password_constant_work(payload.password, stored_hash):
+            limiter.record_failure(client_ip, payload.tenant_slug, payload.email)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid tenant slug, email, or password",
             )
+
+        limiter.record_success(client_ip, payload.tenant_slug, payload.email)
+        assert row is not None
 
         ctx = TenantContext(
             tenant_id=row["tenant_id"],
@@ -300,6 +322,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only admin role can ingest restricted visibility documents",
             )
+        raw_bytes = len(payload.raw_content.encode("utf-8"))
+        if raw_bytes > resolved_settings.max_document_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    f"Document size ({raw_bytes} bytes) exceeds limit of "
+                    f"{resolved_settings.max_document_bytes} bytes."
+                ),
+            )
         ingestion: IngestionService = request.app.state.ingestion
         return ingestion.ingest_document(ctx, payload)
 
@@ -319,8 +350,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only admin role can ingest restricted visibility documents",
             )
-        raw_bytes = await file.read()
-        raw_text = raw_bytes.decode("utf-8", errors="replace")
+        max_bytes = resolved_settings.max_document_bytes
+        chunks_buf = bytearray()
+        while True:
+            part = await file.read(65536)
+            if not part:
+                break
+            chunks_buf.extend(part)
+            if len(chunks_buf) > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Uploaded file exceeds maximum allowed size of {max_bytes} bytes.",
+                )
+        raw_text = bytes(chunks_buf).decode("utf-8", errors="replace")
         ingestion: IngestionService = request.app.state.ingestion
         req = DocumentIngestRequest(
             external_id=external_id,

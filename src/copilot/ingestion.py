@@ -35,7 +35,13 @@ class IngestionService:
         ctx: TenantContext,
         req: DocumentIngestRequest,
     ) -> DocumentIngestResponse:
-        """Redact PII, chunk, embed, and upsert a document strictly within caller's tenant RLS context."""
+        """Enforce size limit, redact PII, chunk, embed, and upsert within caller's RLS context."""
+        raw_bytes = len(req.raw_content.encode("utf-8"))
+        if raw_bytes > self.settings.max_document_bytes:
+            raise ValueError(
+                f"Document size ({raw_bytes} bytes) exceeds limit of {self.settings.max_document_bytes} bytes"
+            )
+
         masked_title = mask_pii(req.title)
         masked_body = mask_pii(req.raw_content)
         masked_uri = mask_pii(req.source_uri)

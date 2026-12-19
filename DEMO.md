@@ -21,7 +21,7 @@ Open `http://127.0.0.1:8000` and sign in with `Tenant Slug`, `Email`, and `Passw
    - Role `copilot_app` (`is_superuser = false`, `bypass_rls = false`), `FORCE ROW LEVEL SECURITY` on all 8 tables, and `0` rows returned without tenant context.
    - `audit_logs` is append-only (`REVOKE UPDATE/DELETE`, no `UPDATE/DELETE` RLS policy, plus trigger `trg_audit_logs_immutable`).
 
-## 0:25 – 0:55 | Hybrid Search & Automatic PII Masking
+## 0:25 – 0:55 | Hybrid Search & Masking Common PII Formats
 1. Open **Docs & Ingestion** and ingest text containing `+91-9876543210` and PAN `ABCDE1234F`.
 2. Show `pii_redactions` count returned on ingestion and confirm `[REDACTED_PHONE]` / `[REDACTED_PAN]` appear in both stored chunks and `/api/v1/ask` responses.
 3. Run a hybrid query (`ERR_IDEMPOTENCY_CONFLICT`) and inspect `[S1]` citations and `rrf` / `vec` / `lex` scores.
@@ -33,5 +33,5 @@ Open `http://127.0.0.1:8000` and sign in with `Tenant Slug`, `Email`, and `Passw
 3. Probe across tenants (`nimbus-cloud` asking about `acme-payments`) — returns `0` chunks and abstains cleanly.
 
 ## 1:30 – 2:00 | RAG Eval Benchmark & CI Quality Gate
-1. View the **Before vs. After** benchmark table (`Hit Rate@5 = 1.000`, `Abstention Acc = 1.000`, `Cross-Tenant Leakage = 0.0%`).
+1. View the **Before vs. After** benchmark table (`Hit Rate@5 = 1.000`, `Abstention Acc = 0.950`, `Cross-Tenant Leakage = 0.0%`, `Security Checks = 7/7 PASS`).
 2. Highlight `.github/workflows/ci.yml` verifying Ruff, adversarial security & RLS tests, eval gates, and Docker build against `pgvector/pgvector:pg16`.

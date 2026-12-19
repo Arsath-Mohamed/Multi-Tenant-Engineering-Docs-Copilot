@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
+import statistics
+import time
 import uuid
 from pathlib import Path
 
@@ -119,6 +121,103 @@ def test_auth_requires_password_and_disables_user_enumeration(client_and_db) -> 
         },
     )
     assert wrong_key.status_code == 401
+
+
+def test_login_timing_parity_and_rate_limit_lockout(client_and_db) -> None:
+    client, _ = client_and_db
+
+    # Known email + wrong password vs unknown email must both execute full PBKDF2 work
+    known_times = []
+    unknown_times = []
+    for idx in range(3):
+        t0 = time.perf_counter()
+        r_known = client.post(
+            "/api/v1/auth/login",
+            json={
+                "tenant_slug": "acme-payments",
+                "email": "maya.patel@acme.dev",
+                "password": f"wrong-pass-{idx}",
+            },
+        )
+        known_times.append((time.perf_counter() - t0) * 1000.0)
+        assert r_known.status_code == 401
+
+        t1 = time.perf_counter()
+        r_unknown = client.post(
+            "/api/v1/auth/login",
+            json={
+                "tenant_slug": "acme-payments",
+                "email": f"does-not-exist-{idx}@acme.dev",
+                "password": f"wrong-pass-{idx}",
+            },
+        )
+        unknown_times.append((time.perf_counter() - t1) * 1000.0)
+        assert r_unknown.status_code == 401
+
+    med_known = statistics.median(known_times)
+    med_unknown = statistics.median(unknown_times)
+    ratio = max(med_known, med_unknown) / max(1.0, min(med_known, med_unknown))
+    assert min(med_known, med_unknown) >= 40.0
+    assert ratio < 1.8
+
+    # 5 failed attempts lock out subsequent logins with 429 Too Many Requests + Retry-After
+    for idx in range(5):
+        resp = client.post(
+            "/api/v1/auth/login",
+            json={
+                "tenant_slug": "acme-payments",
+                "email": "liam.chen@acme.dev",
+                "password": f"brute-force-{idx}",
+            },
+        )
+        assert resp.status_code == 401
+
+    blocked = client.post(
+        "/api/v1/auth/login",
+        json={
+            "tenant_slug": "acme-payments",
+            "email": "liam.chen@acme.dev",
+            "password": _TEST_PASSWORDS["liam.chen@acme.dev"],
+        },
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) >= 1
+
+    # Clear limiter state so subsequent tests can log in normally
+    client.app.state.login_limiter._account_failures.clear()
+    client.app.state.login_limiter._ip_failures.clear()
+    client.app.state.login_limiter._locked_until.clear()
+
+
+def test_upload_and_ingest_rejects_oversized_documents_413(client_and_db) -> None:
+    client, _ = client_and_db
+    admin_hdrs = _login(client, "acme-payments", "maya.patel@acme.dev")
+
+    oversized_json = client.post(
+        "/api/v1/documents",
+        headers=admin_hdrs,
+        json={
+            "external_id": "too-large-json",
+            "title": "Oversized JSON Doc",
+            "raw_content": "X" * (1_048_576 + 512),
+        },
+    )
+    assert oversized_json.status_code == 413
+
+    six_mb_payload = b"Y" * (6 * 1024 * 1024)
+    oversized_upload = client.post(
+        "/api/v1/documents/upload",
+        headers=admin_hdrs,
+        files={"file": ("huge.md", six_mb_payload, "text/markdown")},
+        data={
+            "external_id": "too-large-upload",
+            "title": "6MB Upload",
+            "service": "platform",
+            "doc_type": "runbook",
+            "visibility_tier": "internal",
+        },
+    )
+    assert oversized_upload.status_code == 413
 
 
 def test_health_and_forced_rls_privileges(client_and_db) -> None:

@@ -50,6 +50,11 @@ class Settings(BaseSettings):
         default="",
         description="Admin provisioning key required for POST /api/v1/tenants. Empty disables public tenant creation.",
     )
+    login_max_attempts: int = 5
+    login_ip_max_attempts: int = 20
+    login_window_seconds: int = 300
+    login_lockout_seconds: int = 300
+    max_document_bytes: int = 1_048_576
 
     # Embedding & generation providers
     embedding_provider: Literal["local", "gemini"] = "local"

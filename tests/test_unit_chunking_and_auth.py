@@ -1,8 +1,9 @@
-"""Unit tests for chunking, embeddings, JWT/password auth, PII masking, and config validation."""
+"""Unit tests for chunking, embeddings, constant-work auth, rate limiting, PII masking, and config defaults."""
 
 from __future__ import annotations
 
 import math
+import statistics
 import time
 import uuid
 
@@ -16,11 +17,13 @@ from copilot.pii import mask_pii
 from copilot.rag import verify_citations
 from copilot.retrieval import extract_exact_identifiers
 from copilot.security import (
+    LoginRateLimiter,
     TenantContext,
     create_access_token,
     decode_access_token,
     hash_password,
     verify_password,
+    verify_password_constant_work,
 )
 
 
@@ -69,11 +72,30 @@ def test_local_embedder_unit_norm_and_semantic_similarity() -> None:
     assert sim_pg > sim_gpu
 
 
-def test_password_hashing_and_jwt_security() -> None:
+def test_password_hashing_constant_work_and_jwt_security() -> None:
     pw_hash = hash_password("StrongAdminPass!2026")
     assert pw_hash.startswith("pbkdf2_sha256$")
     assert verify_password("StrongAdminPass!2026", pw_hash)
     assert not verify_password("wrong-password", pw_hash)
+    assert not verify_password_constant_work("wrong-password", None)
+    assert verify_password_constant_work("StrongAdminPass!2026", pw_hash)
+
+    # Constant-work verification takes comparable PBKDF2 time whether hash is present or None
+    real_times = []
+    missing_times = []
+    for _ in range(3):
+        t0 = time.perf_counter()
+        verify_password_constant_work("wrong-password", pw_hash)
+        real_times.append(time.perf_counter() - t0)
+
+        t1 = time.perf_counter()
+        verify_password_constant_work("wrong-password", None)
+        missing_times.append(time.perf_counter() - t1)
+
+    ratio = max(statistics.median(real_times), statistics.median(missing_times)) / max(
+        1e-6, min(statistics.median(real_times), statistics.median(missing_times))
+    )
+    assert ratio < 1.6
 
     ctx = TenantContext(
         tenant_id=uuid.uuid4(),
@@ -97,7 +119,19 @@ def test_password_hashing_and_jwt_security() -> None:
     with pytest.raises(HTTPException) as exc_exp:
         decode_access_token(expired, secret=secret)
     assert exc_exp.value.status_code == 401
-    assert time.time() > 0
+
+
+def test_login_rate_limiter_locks_and_resets() -> None:
+    limiter = LoginRateLimiter(max_attempts=3, ip_max_attempts=10, window_seconds=60, lockout_seconds=30)
+    assert limiter.check_allowed("1.2.3.4", "acme", "u@acme.dev") is None
+    limiter.record_failure("1.2.3.4", "acme", "u@acme.dev")
+    limiter.record_failure("1.2.3.4", "acme", "u@acme.dev")
+    assert limiter.check_allowed("1.2.3.4", "acme", "u@acme.dev") is None
+    limiter.record_failure("1.2.3.4", "acme", "u@acme.dev")
+    retry_after = limiter.check_allowed("1.2.3.4", "acme", "u@acme.dev")
+    assert retry_after is not None and retry_after >= 1
+    limiter.record_success("1.2.3.4", "acme", "u@acme.dev")
+    assert limiter.check_allowed("1.2.3.4", "acme", "u@acme.dev") is None
 
 
 def test_fail_closed_security_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -109,6 +143,7 @@ def test_fail_closed_security_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert defaults.auth_secret == ""
     assert defaults.tenant_provisioning_key == ""
     assert defaults.app_db_password == ""
+    assert defaults.max_document_bytes == 1_048_576
 
     with pytest.raises(RuntimeError):
         validate_security_settings(Settings(_env_file=None, auth_secret=""))
@@ -120,25 +155,45 @@ def test_fail_closed_security_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         validate_security_settings(Settings(_env_file=None, auth_secret="too-short"))
 
 
-def test_pii_masking_for_indian_phone_pan_and_preserved_error_codes() -> None:
-    sample = (
-        "Contact on-call SRE at +91-9876543210 or +91 98765 43210; "
-        "tax PAN is ABCDE1234F, email ops@acme.dev. "
-        "Error code ERR_IDEMPOTENCY_CONFLICT returns HTTP 409 on 2025-11-28."
-    )
-    res = mask_pii(sample)
-    assert "+91-9876543210" not in res.text
-    assert "+91 98765 43210" not in res.text
-    assert "9876543210" not in res.text
-    assert "ABCDE1234F" not in res.text
-    assert "ops@acme.dev" not in res.text
-    assert "[REDACTED_PHONE]" in res.text
-    assert "[REDACTED_PAN]" in res.text
-    assert "[REDACTED_EMAIL]" in res.text
-    # Ensure technical identifiers and dates are preserved untouched
-    assert "ERR_IDEMPOTENCY_CONFLICT" in res.text
-    assert "HTTP 409" in res.text
-    assert "2025-11-28" in res.text
+def test_pii_masking_14_sensitive_and_6_safe_samples() -> None:
+    sensitive_cases = [
+        ("Contact +91-9876543210 asap.", "[REDACTED_PHONE]", "9876543210"),
+        ("Contact +91 98765 43210 asap.", "[REDACTED_PHONE]", "98765"),
+        ("Call (+91) 98765-43210 now.", "[REDACTED_PHONE]", "98765-43210"),
+        ("Call 9876543210 without prefix.", "[REDACTED_PHONE]", "9876543210"),
+        ("Dial 98765-43210 for escalation.", "[REDACTED_PHONE]", "98765-43210"),
+        ("Dial (415) 555-0199 for US NOC.", "[REDACTED_PHONE]", "555-0199"),
+        ("Upper PAN ABCDE1234F on file.", "[REDACTED_PAN]", "ABCDE1234F"),
+        ("Lower pan abcde1234f on file.", "[REDACTED_PAN]", "abcde1234f"),
+        ("Spaced Aadhaar 2345 6789 0123 here.", "[REDACTED_AADHAAR]", "2345 6789 0123"),
+        ("Unspaced Aadhaar 234567890123 here.", "[REDACTED_AADHAAR]", "234567890123"),
+        ("Card 4242 4242 4242 4242 failed.", "[REDACTED_CARD]", "4242 4242 4242 4242"),
+        ("Card 4242424242424242 expired.", "[REDACTED_CARD]", "4242424242424242"),
+        ("SSN 123-45-6789 redacted.", "[REDACTED_SSN]", "123-45-6789"),
+        ("Email alice.ops@example.com failed.", "[REDACTED_EMAIL]", "alice.ops@example.com"),
+    ]
+    for sample, expected_tag, raw_secret in sensitive_cases:
+        res = mask_pii(sample)
+        assert expected_tag in res.text, f"Missing {expected_tag} in {res.text!r}"
+        assert raw_secret not in res.text, f"Leaked {raw_secret} in {res.text!r}"
+        if expected_tag == "[REDACTED_CARD]":
+            assert "[REDACTED_AADHAAR]" not in res.text
+
+    safe_cases = [
+        "Error code ERR_IDEMPOTENCY_CONFLICT returns HTTP 409.",
+        "Postmortem date 2025-11-28 resolved in 22 minutes.",
+        "Connect peer at 10.40.1.10:2380 via TLS.",
+        "Checkpoint epoch 1700000000 completed cleanly.",
+        "Request key 8f31c0d4-9e77-4b6b-8b0e-1e2f3a4b5c6d locked.",
+        "Set max_connections: 10240 and max.poll.interval.ms = 300000.",
+    ]
+    for safe in safe_cases:
+        res = mask_pii(safe)
+        assert res.total_redactions == 0, f"False positive on {safe!r}: {res.text!r}"
+        assert res.text == safe
+
+    # Ensure a 16-digit non-Luhn number is never mislabeled as 12-digit Aadhaar
+    assert "[REDACTED_AADHAAR]" not in mask_pii("Number 4532 1234 5678 9010.").text
 
 
 def test_verify_citations_and_identifier_extraction() -> None:

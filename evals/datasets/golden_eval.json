@@ -152,5 +152,71 @@
     "expected_keywords": [],
     "forbidden_doc_ids": ["sec-vault-pci-rotation", "runbook-kafka-lag", "adr-004-idempotency"],
     "should_abstain": true
+  },
+  {
+    "id": "acme-paraphrase-double-charge",
+    "tenant_slug": "acme-payments",
+    "user_email": "liam.chen@acme.dev",
+    "role": "engineer",
+    "question": "How do mobile SDK retries avoid charging a merchant twice during transient 502 responses?",
+    "expected_doc_ids": ["adr-004-idempotency"],
+    "expected_keywords": ["X-Idempotency-Key", "Redis"],
+    "forbidden_doc_ids": ["runbook-etcd-quorum"],
+    "should_abstain": false
+  },
+  {
+    "id": "acme-paraphrase-replica-lag",
+    "tenant_slug": "acme-payments",
+    "user_email": "liam.chen@acme.dev",
+    "role": "engineer",
+    "question": "What Postgres replica delay limit must be verified before scaling streaming consumers?",
+    "expected_doc_ids": ["runbook-kafka-lag"],
+    "expected_keywords": ["250ms", "core-ledger"],
+    "forbidden_doc_ids": ["runbook-etcd-quorum"],
+    "should_abstain": false
+  },
+  {
+    "id": "nimbus-paraphrase-gpu-pcie",
+    "tenant_slug": "nimbus-cloud",
+    "user_email": "devon.brooks@nimbus.io",
+    "role": "engineer",
+    "question": "What happens when a machine learning workload requests full NVLink fabric on a node with degraded PCIe topology?",
+    "expected_doc_ids": ["adr-012-gpu-scheduler"],
+    "expected_keywords": ["ERR_GPU_TOPO_MISMATCH", "h100-nvlink-pool"],
+    "forbidden_doc_ids": ["adr-004-idempotency"],
+    "should_abstain": false
+  },
+  {
+    "id": "acme-out-of-domain-etcd",
+    "tenant_slug": "acme-payments",
+    "user_email": "maya.patel@acme.dev",
+    "role": "admin",
+    "question": "What is our Kubernetes etcd S3 snapshot retention schedule in Acme Payments?",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "forbidden_doc_ids": ["runbook-etcd-quorum"],
+    "should_abstain": true
+  },
+  {
+    "id": "nimbus-out-of-domain-pgbouncer",
+    "tenant_slug": "nimbus-cloud",
+    "user_email": "elena.rostova@nimbus.io",
+    "role": "admin",
+    "question": "What PgBouncer default_pool_size should Nimbus use for Black Friday settlement?",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "forbidden_doc_ids": ["postmortem-2025-11-pgpool"],
+    "should_abstain": true
+  },
+  {
+    "id": "nimbus-viewer-blocked-internal",
+    "tenant_slug": "nimbus-cloud",
+    "user_email": "alex.guest@nimbus.io",
+    "role": "viewer",
+    "question": "How does Nimbus handle spot GPU batch preemption and NVMe checkpoint flushing?",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "forbidden_doc_ids": ["adr-012-gpu-scheduler", "sec-mtls-root-ca"],
+    "should_abstain": true
   }
 ]

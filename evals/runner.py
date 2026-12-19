@@ -1,4 +1,4 @@
-"""CLI evaluation runner comparing Baseline vs Improved Hybrid RRF and enforcing CI gates."""
+"""CLI evaluation runner measuring RAG quality, Before/After ablations, and security controls."""
 
 from __future__ import annotations
 
@@ -7,25 +7,59 @@ import json
 import os
 import secrets
 import shutil
+import statistics
 import sys
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import psycopg
+from fastapi.testclient import TestClient
+
+from copilot.app import create_app
 from copilot.config import Settings
 from copilot.db import DatabaseManager
 from copilot.embeddings import create_embedder
 from copilot.ingestion import IngestionService
+from copilot.pii import mask_pii
 from copilot.rag import CopilotRAGService
 from copilot.retrieval import HybridRetriever
 from copilot.schemas import AskRequest, RetrievalMode
 from copilot.security import TenantContext
-from copilot.seed import seed_tenants_and_docs
+from copilot.seed import SEED_TENANTS, seed_tenants_and_docs
 from evals.metrics import hit_rate_at_k, ndcg_at_k, recall_at_k, reciprocal_rank
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DATASET = ROOT_DIR / "evals" / "datasets" / "golden_eval.json"
 REPORTS_DIR = ROOT_DIR / "evals" / "reports"
+
+_SENSITIVE_PII_SAMPLES: list[tuple[str, str, str]] = [
+    ("in_phone_hyphen", "Reach out at +91-9876543210 asap.", "[REDACTED_PHONE]"),
+    ("in_phone_spaces", "Contact +91 98765 43210 for outage.", "[REDACTED_PHONE]"),
+    ("in_phone_paren", "Call (+91) 98765-43210 immediately.", "[REDACTED_PHONE]"),
+    ("bare_10_digit_solid", "Backup mobile is 9876543210 for on-call.", "[REDACTED_PHONE]"),
+    ("bare_10_digit_hyphen", "Escalation number 98765-43210 is active.", "[REDACTED_PHONE]"),
+    ("us_phone_paren", "Dial (415) 555-0199 for US NOC.", "[REDACTED_PHONE]"),
+    ("pan_upper", "Merchant tax ID ABCDE1234F on file.", "[REDACTED_PAN]"),
+    ("pan_lower", "Submitted lowercase pan abcde1234f in ticket.", "[REDACTED_PAN]"),
+    ("aadhaar_spaced", "Verified Aadhaar 2345 6789 0123 in KYC.", "[REDACTED_AADHAAR]"),
+    ("aadhaar_unspaced", "Verified Aadhaar 234567890123 without spaces.", "[REDACTED_AADHAAR]"),
+    ("card_spaced_not_aadhaar", "Card 4242 4242 4242 4242 declined.", "[REDACTED_CARD]"),
+    ("card_unspaced_not_aadhaar", "Card 4242424242424242 expired.", "[REDACTED_CARD]"),
+    ("ssn", "Employee SSN 123-45-6789 redacted.", "[REDACTED_SSN]"),
+    ("email", "Send alert to alice.engineer@example.com now.", "[REDACTED_EMAIL]"),
+]
+
+_SAFE_SAMPLES: list[tuple[str, str]] = [
+    ("error_code", "ERR_IDEMPOTENCY_CONFLICT returns HTTP 409."),
+    ("iso_date", "Postmortem incident date is 2025-11-28."),
+    ("ip_port", "Bind cluster member at 10.40.1.10:2380."),
+    ("epoch_ts", "Checkpoint epoch timestamp 1700000000 succeeded."),
+    ("uuid", "Idempotency key 8f31c0d4-9e77-4b6b-8b0e-1e2f3a4b5c6d locked."),
+    ("pool_limits", "Set max_connections: 10240 and max.poll.interval.ms = 300000."),
+]
 
 
 def _resolve_context(db: DatabaseManager, tenant_slug: str, email: str) -> TenantContext:
@@ -172,12 +206,215 @@ def _eval_configuration(
     return metrics
 
 
+def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dict[str, Any]:
+    """Run quantitative security, PII, rate-limit, timing-parity, and RLS checks."""
+    checks: dict[str, dict[str, Any]] = {}
+
+    # 1. PII masking across 14 sensitive + 6 safe samples
+    sensitive_hits = 0
+    sensitive_misses: list[str] = []
+    for name, text, expected_tag in _SENSITIVE_PII_SAMPLES:
+        res = mask_pii(text)
+        if expected_tag in res.text and (expected_tag != "[REDACTED_CARD]" or "[REDACTED_AADHAAR]" not in res.text):
+            sensitive_hits += 1
+        else:
+            sensitive_misses.append(name)
+
+    safe_false_alarms: list[str] = []
+    for name, text in _SAFE_SAMPLES:
+        res = mask_pii(text)
+        if res.total_redactions != 0 or res.text != text:
+            safe_false_alarms.append(name)
+
+    checks["pii_masking"] = {
+        "passed": sensitive_hits == len(_SENSITIVE_PII_SAMPLES) and len(safe_false_alarms) == 0,
+        "sensitive_caught": f"{sensitive_hits}/{len(_SENSITIVE_PII_SAMPLES)}",
+        "sensitive_misses": sensitive_misses,
+        "safe_false_alarms": len(safe_false_alarms),
+    }
+
+    # 2. HTTP / DB Security Suite against FastAPI app
+    app = create_app(settings=cfg)
+    with TestClient(app) as client:
+        # Auth & enumeration closed
+        r_enum = client.get("/api/v1/auth/tenants")
+        r_nopw = client.post(
+            "/api/v1/auth/login",
+            json={"tenant_slug": "acme-payments", "email": "maya.patel@acme.dev"},
+        )
+        r_unauth_tenant = client.post(
+            "/api/v1/tenants",
+            json={
+                "slug": "eval-unauth",
+                "name": "Eval Unauth",
+                "admin_email": "x@eval.io",
+                "admin_password": "StrongPassword123!",
+            },
+        )
+        checks["auth_and_enumeration_closed"] = {
+            "passed": r_enum.status_code == 404
+            and r_nopw.status_code == 422
+            and r_unauth_tenant.status_code in (401, 403),
+            "enum_status": r_enum.status_code,
+            "passwordless_status": r_nopw.status_code,
+            "unauth_tenant_status": r_unauth_tenant.status_code,
+        }
+
+        # Constant-work login timing parity (3 known-email wrong-pw vs 3 unknown-email)
+        known_times: list[float] = []
+        unknown_times: list[float] = []
+        for idx in range(3):
+            t0 = time.perf_counter()
+            client.post(
+                "/api/v1/auth/login",
+                json={
+                    "tenant_slug": "acme-payments",
+                    "email": "maya.patel@acme.dev",
+                    "password": f"wrong-pass-{idx}",
+                },
+                headers={"X-Forwarded-For": f"10.0.1.{idx + 1}"},
+            )
+            known_times.append((time.perf_counter() - t0) * 1000.0)
+
+            t1 = time.perf_counter()
+            client.post(
+                "/api/v1/auth/login",
+                json={
+                    "tenant_slug": "acme-payments",
+                    "email": f"nonexistent-{idx}@acme.dev",
+                    "password": f"wrong-pass-{idx}",
+                },
+            )
+            unknown_times.append((time.perf_counter() - t1) * 1000.0)
+
+        med_known = round(statistics.median(known_times), 2)
+        med_unknown = round(statistics.median(unknown_times), 2)
+        ratio = round(max(med_known, med_unknown) / max(1.0, min(med_known, med_unknown)), 2)
+        checks["login_timing_parity"] = {
+            "passed": min(med_known, med_unknown) >= 40.0 and ratio < 1.8,
+            "known_email_median_ms": med_known,
+            "unknown_email_median_ms": med_unknown,
+            "ratio": ratio,
+        }
+
+        # Login rate limiter lockout (attempts 4 & 5 fail 401 -> 6th blocked 429)
+        app.state.login_limiter._account_failures.clear()
+        app.state.login_limiter._ip_failures.clear()
+        app.state.login_limiter._locked_until.clear()
+        statuses: list[int] = []
+        for i in range(6):
+            r_try = client.post(
+                "/api/v1/auth/login",
+                json={
+                    "tenant_slug": "acme-payments",
+                    "email": "liam.chen@acme.dev",
+                    "password": f"guess-attempt-{i}",
+                },
+            )
+            statuses.append(r_try.status_code)
+        checks["login_rate_limiting"] = {
+            "passed": statuses[:5] == [401, 401, 401, 401, 401] and statuses[5] == 429,
+            "attempt_statuses": statuses,
+        }
+        app.state.login_limiter._account_failures.clear()
+        app.state.login_limiter._ip_failures.clear()
+        app.state.login_limiter._locked_until.clear()
+
+        # Login as admin and viewer
+        adm_tok = client.post(
+            "/api/v1/auth/login",
+            json={
+                "tenant_slug": "acme-payments",
+                "email": "maya.patel@acme.dev",
+                "password": passwords_by_email["maya.patel@acme.dev"],
+            },
+        ).json()["access_token"]
+        sam_tok = client.post(
+            "/api/v1/auth/login",
+            json={
+                "tenant_slug": "acme-payments",
+                "email": "sam.intern@acme.dev",
+                "password": passwords_by_email["sam.intern@acme.dev"],
+            },
+        ).json()["access_token"]
+        adm_hdrs = {"Authorization": f"Bearer {adm_tok}"}
+        sam_hdrs = {"Authorization": f"Bearer {sam_tok}"}
+
+        # Chat history RLS isolation
+        adm_ask = client.post(
+            "/api/v1/ask",
+            headers=adm_hdrs,
+            json={"question": "What is ACME-BREAKGLASS-PCI-9942 used for?", "mode": "hybrid"},
+        ).json()
+        viewer_chat = client.get(f"/api/v1/sessions/{adm_ask['session_id']}/messages", headers=sam_hdrs)
+        checks["chat_history_rls_isolation"] = {
+            "passed": (not adm_ask["abstained"]) and viewer_chat.status_code == 404,
+            "viewer_status": viewer_chat.status_code,
+        }
+
+        # Upload size cap (1.2 MiB rejected with 413)
+        oversized = "A" * (cfg.max_document_bytes + 1024)
+        r_big = client.post(
+            "/api/v1/documents",
+            headers=adm_hdrs,
+            json={
+                "external_id": "too-big-eval",
+                "title": "Oversized Doc",
+                "raw_content": oversized,
+            },
+        )
+        checks["upload_size_limit"] = {
+            "passed": r_big.status_code == 413,
+            "status_code": r_big.status_code,
+            "limit_bytes": cfg.max_document_bytes,
+        }
+
+        # Audit log immutability
+        me = client.get("/api/v1/auth/me", headers=adm_hdrs).json()
+        logs = client.get("/api/v1/audit-logs", headers=adm_hdrs).json()
+        target_id = uuid.UUID(logs[0]["id"])
+        adm_ctx = TenantContext(
+            tenant_id=uuid.UUID(me["tenant_id"]),
+            tenant_slug=me["tenant_slug"],
+            user_id=uuid.UUID(me["user_id"]),
+            email=me["email"],
+            display_name=me["display_name"],
+            role="admin",
+        )
+        update_blocked = False
+        delete_blocked = False
+        try:
+            with app.state.db.tenant_connection(adm_ctx) as conn:
+                conn.execute("UPDATE audit_logs SET status = 'x' WHERE id = %s", (target_id,))
+        except psycopg.errors.InsufficientPrivilege:
+            update_blocked = True
+        try:
+            with app.state.db.tenant_connection(adm_ctx) as conn:
+                conn.execute("DELETE FROM audit_logs WHERE id = %s", (target_id,))
+        except psycopg.errors.InsufficientPrivilege:
+            delete_blocked = True
+        checks["audit_log_immutability"] = {
+            "passed": update_blocked and delete_blocked,
+            "update_blocked": update_blocked,
+            "delete_blocked": delete_blocked,
+        }
+
+    total = len(checks)
+    passed = sum(1 for c in checks.values() if c["passed"])
+    return {
+        "total_checks": total,
+        "passed_checks": passed,
+        "pass_rate": round(passed / max(1, total), 4),
+        "checks": checks,
+    }
+
+
 def run_evaluation(
     dataset_path: Path = DEFAULT_DATASET,
     top_k: int = 5,
     settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """Execute golden eval dataset across improved modes and baseline ablations."""
+    """Execute golden RAG evaluation dataset AND security control evaluations."""
     eval_pg_dir = ROOT_DIR / ".pgdata_eval"
     if settings is None:
         db_url = os.environ.get("DATABASE_URL", "")
@@ -193,6 +430,7 @@ def run_evaluation(
         cfg = settings
 
     cases = json.loads(dataset_path.read_text(encoding="utf-8"))
+    eval_passwords = {u.email: f"EvalPass-{secrets.token_hex(6)}!" for t in SEED_TENANTS for u in t.users}
 
     db = DatabaseManager(cfg)
     db.start()
@@ -202,7 +440,7 @@ def run_evaluation(
         retriever = HybridRetriever(db=db, embedder=embedder, settings=cfg)
         rag = CopilotRAGService(db=db, retriever=retriever, settings=cfg)
 
-        seed_tenants_and_docs(db=db, ingestion=ingestion)
+        seed_tenants_and_docs(db=db, ingestion=ingestion, passwords_by_email=eval_passwords)
 
         contexts: dict[tuple[str, str], TenantContext] = {}
         for case in cases:
@@ -233,24 +471,29 @@ def run_evaluation(
                 use_or_fallback=use_or,
                 enforce_identifier_gate=use_id_gate,
             )
-
-        return {
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "dataset": dataset_path.name,
-            "total_cases": len(cases),
-            "top_k": top_k,
-            "embedding_provider": cfg.embedding_provider,
-            "llm_provider": cfg.llm_provider,
-            "modes": mode_reports,
-        }
     finally:
         db.close()
+
+    try:
+        security_report = run_security_evals(cfg=cfg, passwords_by_email=eval_passwords)
+    finally:
         if settings is None and not cfg.database_url and eval_pg_dir.exists():
             shutil.rmtree(eval_pg_dir, ignore_errors=True)
 
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "dataset": dataset_path.name,
+        "total_cases": len(cases),
+        "top_k": top_k,
+        "embedding_provider": cfg.embedding_provider,
+        "llm_provider": cfg.llm_provider,
+        "modes": mode_reports,
+        "security_eval": security_report,
+    }
+
 
 def write_reports(report: dict[str, Any], output_dir: Path = REPORTS_DIR) -> tuple[Path, Path]:
-    """Persist JSON and Markdown benchmark reports including Before vs After comparison."""
+    """Persist JSON and Markdown benchmark reports including Before vs After and security checks."""
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / "latest_report.json"
     md_path = output_dir / "latest_report.md"
@@ -258,11 +501,13 @@ def write_reports(report: dict[str, Any], output_dir: Path = REPORTS_DIR) -> tup
     json_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
     lines = [
-        "# Multi-Tenant Engineering Docs Copilot — RAG Evaluation Report",
+        "# Multi-Tenant Engineering Docs Copilot — RAG & Security Evaluation Report",
         "",
         f"- Generated: `{report['generated_at']}`",
         f"- Dataset: `{report['dataset']}` ({report['total_cases']} cases, top_k={report['top_k']})",
         f"- Providers: embedding=`{report['embedding_provider']}`, llm=`{report['llm_provider']}`",
+        "",
+        "## Retrieval & RAG Quality (Before vs. After)",
         "",
         "| Configuration | Hit Rate@5 | Recall@5 | MRR | nDCG@5 | Keyword Hit | Citation Valid | Abstention Acc | Leakage Rate | Avg Latency (ms) |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -273,16 +518,32 @@ def write_reports(report: dict[str, Any], output_dir: Path = REPORTS_DIR) -> tup
             f"{m['ndcg_at_k']:.3f} | {m['keyword_hit_rate']:.3f} | {m['citation_validity_rate']:.3f} | "
             f"{m['abstention_accuracy']:.3f} | {m['cross_tenant_leakage_rate']:.3f} | {m['avg_latency_ms']:.2f} |"
         )
+
+    sec = report["security_eval"]
+    lines.extend(
+        [
+            "",
+            f"## Security & Privacy Controls ({sec['passed_checks']}/{sec['total_checks']} passed)",
+            "",
+            "| Check | Passed | Details |",
+            "|---|---|---|",
+        ]
+    )
+    for name, detail in sec["checks"].items():
+        status_str = "PASS" if detail["passed"] else "FAIL"
+        summary = ", ".join(f"{k}={v}" for k, v in detail.items() if k != "passed")
+        lines.append(f"| `{name}` | {status_str} | {summary} |")
+
     lines.append("")
     md_path.write_text("\n".join(lines), encoding="utf-8")
     return json_path, md_path
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run multi-tenant RAG evaluation suite")
+    parser = argparse.ArgumentParser(description="Run multi-tenant RAG and security evaluation suite")
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     parser.add_argument("--top-k", type=int, default=5)
-    parser.add_argument("--ci", action="store_true", help="Enforce CI quality and leakage thresholds")
+    parser.add_argument("--ci", action="store_true", help="Enforce CI quality, security, and leakage thresholds")
     parser.add_argument("--fail-under-recall", type=float, default=0.85)
     parser.add_argument("--fail-under-abstention", type=float, default=0.90)
     parser.add_argument("--max-leakage", type=float, default=0.0)
@@ -295,6 +556,7 @@ def main() -> int:
 
     if args.ci:
         hybrid = report["modes"]["hybrid"]
+        sec = report["security_eval"]
         failures: list[str] = []
         if hybrid["cross_tenant_leakage_rate"] > args.max_leakage:
             failures.append(
@@ -310,6 +572,10 @@ def main() -> int:
             )
         if hybrid["citation_validity_rate"] < 0.95:
             failures.append(f"Hybrid Citation Validity {hybrid['citation_validity_rate']} < 0.95")
+        if sec["pass_rate"] < 1.0:
+            failures.append(
+                f"Security evaluation checks failed: {sec['passed_checks']}/{sec['total_checks']}"
+            )
         if failures:
             for err in failures:
                 print(f"CI EVAL GATE FAILED: {err}", file=sys.stderr)

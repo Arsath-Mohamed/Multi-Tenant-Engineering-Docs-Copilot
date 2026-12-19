@@ -685,8 +685,24 @@
             el("td", { text: (m.citation_validity_rate * 100).toFixed(1) + "%" }),
           ]))),
         ]);
-        box.appendChild(el("div", { class: "muted", text: `Evaluated ${rep.total_cases} cases at ${rep.generated_at}`, style: "margin-bottom:10px;" }));
+        box.appendChild(el("div", { class: "muted", text: `Evaluated ${rep.total_cases} RAG cases at ${rep.generated_at}`, style: "margin-bottom:10px;" }));
         box.appendChild(tbl);
+
+        if (rep.security_eval && rep.security_eval.checks) {
+          const sec = rep.security_eval;
+          box.appendChild(el("h3", { text: `Security & Privacy Controls (${sec.passed_checks}/${sec.total_checks} passed)`, style: "margin-top:16px;" }));
+          const secTbl = el("table", {}, [
+            el("thead", {}, [el("tr", {}, [
+              el("th", { text: "Security Check" }),
+              el("th", { text: "Status" }),
+            ])]),
+            el("tbody", {}, Object.entries(sec.checks).map(([chk, d]) => el("tr", {}, [
+              el("td", { text: chk }),
+              el("td", {}, [el("span", { class: "badge " + (d.passed ? "green" : "red"), text: d.passed ? "PASS" : "FAIL" })]),
+            ]))),
+          ]);
+          box.appendChild(secTbl);
+        }
       } catch (err) {
         box.textContent = err.message;
       }

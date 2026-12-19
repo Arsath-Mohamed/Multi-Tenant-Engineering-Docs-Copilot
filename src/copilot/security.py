@@ -1,4 +1,4 @@
-"""Password hashing (PBKDF2-SHA256), HS256 JWT authentication, and RBAC/provisioning guards."""
+"""Password hashing (PBKDF2-SHA256), constant-work verification, rate limiting, and JWT auth."""
 
 from __future__ import annotations
 
@@ -7,7 +7,10 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
+import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
@@ -43,6 +46,9 @@ def hash_password(password: str) -> str:
     return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
 
 
+_DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(24))
+
+
 def verify_password(password: str, stored_hash: str) -> bool:
     """Constant-time verification of password against PBKDF2-HMAC-SHA256 hash."""
     try:
@@ -56,6 +62,85 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
     actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
     return hmac.compare_digest(actual, expected)
+
+
+def verify_password_constant_work(password: str, stored_hash: str | None) -> bool:
+    """Always run full PBKDF2 work even when user does not exist to prevent timing enumeration."""
+    target_hash = stored_hash if stored_hash else _DUMMY_PASSWORD_HASH
+    matched = verify_password(password, target_hash)
+    return bool(stored_hash) and matched
+
+
+class LoginRateLimiter:
+    """Thread-safe sliding-window login rate limiter and temporary account/IP lockout."""
+
+    def __init__(
+        self,
+        max_attempts: int = 5,
+        ip_max_attempts: int = 20,
+        window_seconds: int = 300,
+        lockout_seconds: int = 300,
+    ) -> None:
+        self.max_attempts = max_attempts
+        self.ip_max_attempts = ip_max_attempts
+        self.window_seconds = window_seconds
+        self.lockout_seconds = lockout_seconds
+        self._lock = threading.Lock()
+        self._account_failures: dict[str, deque[float]] = {}
+        self._ip_failures: dict[str, deque[float]] = {}
+        self._locked_until: dict[str, float] = {}
+
+    @staticmethod
+    def _account_key(client_ip: str, tenant_slug: str, email: str) -> str:
+        return f"acct:{client_ip}:{tenant_slug.lower()}:{email.lower()}"
+
+    @staticmethod
+    def _ip_key(client_ip: str) -> str:
+        return f"ip:{client_ip}"
+
+    def _prune(self, bucket: deque[float], now: float) -> None:
+        cutoff = now - self.window_seconds
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+
+    def check_allowed(self, client_ip: str, tenant_slug: str, email: str) -> int | None:
+        """Return Retry-After seconds if blocked, else None."""
+        now = time.monotonic()
+        acct_key = self._account_key(client_ip, tenant_slug, email)
+        ip_key = self._ip_key(client_ip)
+        with self._lock:
+            for key in (acct_key, ip_key):
+                until = self._locked_until.get(key)
+                if until is not None:
+                    if now < until:
+                        return max(1, int(until - now) + 1)
+                    self._locked_until.pop(key, None)
+        return None
+
+    def record_failure(self, client_ip: str, tenant_slug: str, email: str) -> None:
+        """Record a failed login attempt and apply lockout if threshold exceeded."""
+        now = time.monotonic()
+        acct_key = self._account_key(client_ip, tenant_slug, email)
+        ip_key = self._ip_key(client_ip)
+        with self._lock:
+            acct_q = self._account_failures.setdefault(acct_key, deque())
+            self._prune(acct_q, now)
+            acct_q.append(now)
+            if len(acct_q) >= self.max_attempts:
+                self._locked_until[acct_key] = now + self.lockout_seconds
+
+            ip_q = self._ip_failures.setdefault(ip_key, deque())
+            self._prune(ip_q, now)
+            ip_q.append(now)
+            if len(ip_q) >= self.ip_max_attempts:
+                self._locked_until[ip_key] = now + self.lockout_seconds
+
+    def record_success(self, client_ip: str, tenant_slug: str, email: str) -> None:
+        """Clear failed login counters for account key after successful authentication."""
+        acct_key = self._account_key(client_ip, tenant_slug, email)
+        with self._lock:
+            self._account_failures.pop(acct_key, None)
+            self._locked_until.pop(acct_key, None)
 
 
 def _b64url_encode(raw: bytes) -> str:
