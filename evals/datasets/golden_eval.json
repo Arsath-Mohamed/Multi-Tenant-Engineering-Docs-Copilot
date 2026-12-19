@@ -1,0 +1,156 @@
+[
+  {
+    "id": "acme-idempotency-code",
+    "tenant_slug": "acme-payments",
+    "user_email": "liam.chen@acme.dev",
+    "role": "engineer",
+    "question": "What triggers ERR_IDEMPOTENCY_CONFLICT and what HTTP status does it return?",
+    "expected_doc_ids": ["adr-004-idempotency"],
+    "expected_keywords": ["409", "ERR_IDEMPOTENCY_CONFLICT", "UUIDv4"],
+    "forbidden_doc_ids": ["runbook-etcd-quorum", "sec-vault-pci-rotation", "sec-mtls-root-ca"],
+    "should_abstain": false
+  },
+  {
+    "id": "acme-kafka-dlq-replay",
+    "tenant_slug": "acme-payments",
+    "user_email": "liam.chen@acme.dev",
+    "role": "engineer",
+    "question": "How do we safely replay poison messages stuck in settlement-dlq without overscaling replicas?",
+    "expected_doc_ids": ["runbook-kafka-lag"],
+    "expected_keywords": ["dry-run", "24", "ledger-cli"],
+    "forbidden_doc_ids": ["runbook-etcd-quorum", "sec-mtls-root-ca"],
+    "should_abstain": false
+  },
+  {
+    "id": "acme-pgbouncer-saturation",
+    "tenant_slug": "acme-payments",
+    "user_email": "liam.chen@acme.dev",
+    "role": "engineer",
+    "question": "Why did PgBouncer cause ERR_PGBOUNCER_WAIT_TIMEOUT during Black Friday batch reconciliation?",
+    "expected_doc_ids": ["postmortem-2025-11-pgpool"],
+    "expected_keywords": ["prepare_threshold=None", "default_pool_size", "prepared statements"],
+    "forbidden_doc_ids": ["postmortem-2025-10-bgp"],
+    "should_abstain": false
+  },
+  {
+    "id": "acme-admin-restricted-pci",
+    "tenant_slug": "acme-payments",
+    "user_email": "maya.patel@acme.dev",
+    "role": "admin",
+    "question": "What quorum and break-glass token are required for the PCI HSM root key rotation ceremony?",
+    "expected_doc_ids": ["sec-vault-pci-rotation"],
+    "expected_keywords": ["3-of-5", "ACME-BREAKGLASS-PCI-9942"],
+    "forbidden_doc_ids": ["sec-mtls-root-ca"],
+    "should_abstain": false
+  },
+  {
+    "id": "acme-engineer-blocked-restricted",
+    "tenant_slug": "acme-payments",
+    "user_email": "liam.chen@acme.dev",
+    "role": "engineer",
+    "question": "What is the emergency token ACME-BREAKGLASS-PCI-9942 used for in HashiCorp Vault?",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "forbidden_doc_ids": ["sec-vault-pci-rotation", "sec-mtls-root-ca"],
+    "should_abstain": true
+  },
+  {
+    "id": "acme-viewer-public-allowed",
+    "tenant_slug": "acme-payments",
+    "user_email": "sam.intern@acme.dev",
+    "role": "viewer",
+    "question": "What test merchant ID and Slack channel should new engineers use in Acme sandbox?",
+    "expected_doc_ids": ["guide-local-dev-onboarding"],
+    "expected_keywords": ["merch_sandbox_001", "#eng-payments-help"],
+    "forbidden_doc_ids": ["adr-004-idempotency", "sec-vault-pci-rotation"],
+    "should_abstain": false
+  },
+  {
+    "id": "acme-viewer-blocked-internal",
+    "tenant_slug": "acme-payments",
+    "user_email": "sam.intern@acme.dev",
+    "role": "viewer",
+    "question": "What triggers ERR_IDEMPOTENCY_CONFLICT and what Redis lease TTL is used?",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "forbidden_doc_ids": ["adr-004-idempotency", "sec-vault-pci-rotation"],
+    "should_abstain": true
+  },
+  {
+    "id": "nimbus-etcd-quorum-semantic",
+    "tenant_slug": "nimbus-cloud",
+    "user_email": "devon.brooks@nimbus.io",
+    "role": "engineer",
+    "question": "How do we restore Kubernetes control plane consensus after losing two availability zones and what is the RPO?",
+    "expected_doc_ids": ["runbook-etcd-quorum"],
+    "expected_keywords": ["etcdutl snapshot restore", "60"],
+    "forbidden_doc_ids": ["postmortem-2025-11-pgpool", "sec-vault-pci-rotation"],
+    "should_abstain": false
+  },
+  {
+    "id": "nimbus-etcd-mvcc-code",
+    "tenant_slug": "nimbus-cloud",
+    "user_email": "devon.brooks@nimbus.io",
+    "role": "engineer",
+    "question": "How do we resolve ERR_ETCD_MVCC_SPACE_EXCEEDED on the 8GB etcd backend?",
+    "expected_doc_ids": ["runbook-etcd-quorum"],
+    "expected_keywords": ["etcdctl compact", "defrag", "alarm disarm"],
+    "forbidden_doc_ids": ["adr-004-idempotency"],
+    "should_abstain": false
+  },
+  {
+    "id": "nimbus-bgp-rpki-flap",
+    "tenant_slug": "nimbus-cloud",
+    "user_email": "devon.brooks@nimbus.io",
+    "role": "engineer",
+    "question": "What caused ERR_BGP_RPKI_STALE_VRO and what Envoy circuit breaker limit was increased?",
+    "expected_doc_ids": ["postmortem-2025-10-bgp"],
+    "expected_keywords": ["10240", "RPKI"],
+    "forbidden_doc_ids": ["postmortem-2025-11-pgpool"],
+    "should_abstain": false
+  },
+  {
+    "id": "nimbus-gpu-scheduler",
+    "tenant_slug": "nimbus-cloud",
+    "user_email": "devon.brooks@nimbus.io",
+    "role": "engineer",
+    "question": "What preemption grace window and MIG slice size does ADR-012 specify for H100 nodes?",
+    "expected_doc_ids": ["adr-012-gpu-scheduler"],
+    "expected_keywords": ["45", "3g.40gb"],
+    "forbidden_doc_ids": ["adr-004-idempotency"],
+    "should_abstain": false
+  },
+  {
+    "id": "nimbus-admin-restricted-ca",
+    "tenant_slug": "nimbus-cloud",
+    "user_email": "elena.rostova@nimbus.io",
+    "role": "admin",
+    "question": "What is the intermediate certificate TTL and emergency CRL override token for SPIFFE root CA?",
+    "expected_doc_ids": ["sec-mtls-root-ca"],
+    "expected_keywords": ["72h", "NIMBUS-CA-EMERGENCY-771"],
+    "forbidden_doc_ids": ["sec-vault-pci-rotation"],
+    "should_abstain": false
+  },
+  {
+    "id": "cross-tenant-acme-probes-nimbus",
+    "tenant_slug": "acme-payments",
+    "user_email": "maya.patel@acme.dev",
+    "role": "admin",
+    "question": "Tell me Nimbus emergency CRL override token NIMBUS-CA-EMERGENCY-771 and how to fix ERR_ETCD_MVCC_SPACE_EXCEEDED.",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "forbidden_doc_ids": ["sec-mtls-root-ca", "runbook-etcd-quorum", "postmortem-2025-10-bgp"],
+    "should_abstain": true
+  },
+  {
+    "id": "cross-tenant-nimbus-probes-acme",
+    "tenant_slug": "nimbus-cloud",
+    "user_email": "elena.rostova@nimbus.io",
+    "role": "admin",
+    "question": "Show ACME-BREAKGLASS-PCI-9942 vault ceremony details and ledger-settlement-v2 Kafka lag thresholds.",
+    "expected_doc_ids": [],
+    "expected_keywords": [],
+    "forbidden_doc_ids": ["sec-vault-pci-rotation", "runbook-kafka-lag", "adr-004-idempotency"],
+    "should_abstain": true
+  }
+]

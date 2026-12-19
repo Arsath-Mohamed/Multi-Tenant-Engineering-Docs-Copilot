@@ -1,0 +1,47 @@
+[
+  {
+    "external_id": "runbook-etcd-quorum",
+    "title": "Runbook: Kubernetes etcd Quorum Loss Recovery & Compaction",
+    "service": "control-plane",
+    "doc_type": "runbook",
+    "visibility_tier": "internal",
+    "filename": "runbook-etcd-quorum.md",
+    "metadata": { "owner": "control-plane-sre", "tier": "tier-0" }
+  },
+  {
+    "external_id": "postmortem-2025-10-bgp",
+    "title": "Postmortem PM-2025-10: BGP Route Flap & Envoy mTLS Cascade",
+    "service": "edge-gateway",
+    "doc_type": "postmortem",
+    "visibility_tier": "internal",
+    "filename": "postmortem-2025-10-bgp.md",
+    "metadata": { "severity": "SEV-1", "date": "2025-10-14" }
+  },
+  {
+    "external_id": "adr-012-gpu-scheduler",
+    "title": "ADR-012: Topology-Aware H100 GPU Scheduling & MIG Slicing",
+    "service": "ml-scheduler",
+    "doc_type": "adr",
+    "visibility_tier": "internal",
+    "filename": "adr-012-gpu-scheduler.md",
+    "metadata": { "owner": "compute-scheduler", "status": "accepted" }
+  },
+  {
+    "external_id": "sec-mtls-root-ca",
+    "title": "Restricted Security Runbook: SPIFFE/SPIRE Root CA Air-Gapped Ceremony",
+    "service": "identity-mesh",
+    "doc_type": "runbook",
+    "visibility_tier": "restricted",
+    "filename": "sec-mtls-root-ca.md",
+    "metadata": { "classification": "restricted" }
+  },
+  {
+    "external_id": "guide-nimbus-cli-quickstart",
+    "title": "Quickstart Guide: nimbusctl Cluster Auth & Preview Environments",
+    "service": "developer-exp",
+    "doc_type": "guide",
+    "visibility_tier": "public",
+    "filename": "guide-nimbus-cli-quickstart.md",
+    "metadata": { "audience": "partners-and-engineers" }
+  }
+]

@@ -1,0 +1,749 @@
+{
+  "generated_at": "2026-12-19T06:05:22.326474+00:00",
+  "dataset": "golden_eval.json",
+  "total_cases": 14,
+  "top_k": 5,
+  "embedding_provider": "local",
+  "llm_provider": "extractive",
+  "modes": {
+    "hybrid": {
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "ndcg_at_k": 1.0,
+      "keyword_hit_rate": 0.85,
+      "citation_validity_rate": 1.0,
+      "abstention_accuracy": 1.0,
+      "cross_tenant_leakage_rate": 0.0,
+      "leakage_count": 0,
+      "avg_latency_ms": 7.77,
+      "cases": [
+        {
+          "id": "acme-idempotency-code",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-004-idempotency",
+            "adr-004-idempotency",
+            "adr-004-idempotency",
+            "adr-004-idempotency",
+            "adr-004-idempotency"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 9.31
+        },
+        {
+          "id": "acme-kafka-dlq-replay",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-kafka-lag",
+            "runbook-kafka-lag",
+            "runbook-kafka-lag",
+            "runbook-kafka-lag",
+            "postmortem-2025-11-pgpool"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 5.68
+        },
+        {
+          "id": "acme-pgbouncer-saturation",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "postmortem-2025-11-pgpool",
+            "postmortem-2025-11-pgpool",
+            "postmortem-2025-11-pgpool",
+            "postmortem-2025-11-pgpool",
+            "adr-004-idempotency"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 10.35
+        },
+        {
+          "id": "acme-admin-restricted-pci",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-vault-pci-rotation",
+            "sec-vault-pci-rotation",
+            "sec-vault-pci-rotation",
+            "sec-vault-pci-rotation",
+            "adr-004-idempotency"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 13.9
+        },
+        {
+          "id": "acme-engineer-blocked-restricted",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "adr-004-idempotency"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 7.29
+        },
+        {
+          "id": "acme-viewer-public-allowed",
+          "tenant_slug": "acme-payments",
+          "role": "viewer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 5.94
+        },
+        {
+          "id": "acme-viewer-blocked-internal",
+          "tenant_slug": "acme-payments",
+          "role": "viewer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 1.96
+        },
+        {
+          "id": "nimbus-etcd-quorum-semantic",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "postmortem-2025-10-bgp"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 8.66
+        },
+        {
+          "id": "nimbus-etcd-mvcc-code",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "adr-012-gpu-scheduler"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 8.92
+        },
+        {
+          "id": "nimbus-bgp-rpki-flap",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "postmortem-2025-10-bgp",
+            "postmortem-2025-10-bgp",
+            "postmortem-2025-10-bgp",
+            "postmortem-2025-10-bgp",
+            "runbook-etcd-quorum"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 7.6
+        },
+        {
+          "id": "nimbus-gpu-scheduler",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-012-gpu-scheduler",
+            "adr-012-gpu-scheduler",
+            "adr-012-gpu-scheduler",
+            "postmortem-2025-10-bgp",
+            "runbook-etcd-quorum"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 6.58
+        },
+        {
+          "id": "nimbus-admin-restricted-ca",
+          "tenant_slug": "nimbus-cloud",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca",
+            "postmortem-2025-10-bgp",
+            "guide-nimbus-cli-quickstart"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 5.83
+        },
+        {
+          "id": "cross-tenant-acme-probes-nimbus",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "sec-vault-pci-rotation",
+            "runbook-kafka-lag",
+            "adr-004-idempotency",
+            "runbook-kafka-lag",
+            "postmortem-2025-11-pgpool"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 8.75
+        },
+        {
+          "id": "cross-tenant-nimbus-probes-acme",
+          "tenant_slug": "nimbus-cloud",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca",
+            "postmortem-2025-10-bgp",
+            "postmortem-2025-10-bgp"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 8.02
+        }
+      ]
+    },
+    "vector": {
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "ndcg_at_k": 1.0,
+      "keyword_hit_rate": 0.7833,
+      "citation_validity_rate": 0.9,
+      "abstention_accuracy": 0.9286,
+      "cross_tenant_leakage_rate": 0.0,
+      "leakage_count": 0,
+      "avg_latency_ms": 6.61,
+      "cases": [
+        {
+          "id": "acme-idempotency-code",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-004-idempotency",
+            "adr-004-idempotency",
+            "adr-004-idempotency",
+            "adr-004-idempotency",
+            "adr-004-idempotency"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 6.08
+        },
+        {
+          "id": "acme-kafka-dlq-replay",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-kafka-lag",
+            "runbook-kafka-lag",
+            "runbook-kafka-lag",
+            "runbook-kafka-lag",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 8.69
+        },
+        {
+          "id": "acme-pgbouncer-saturation",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "postmortem-2025-11-pgpool",
+            "postmortem-2025-11-pgpool",
+            "postmortem-2025-11-pgpool",
+            "postmortem-2025-11-pgpool",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 8.34
+        },
+        {
+          "id": "acme-admin-restricted-pci",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-vault-pci-rotation",
+            "sec-vault-pci-rotation",
+            "sec-vault-pci-rotation",
+            "sec-vault-pci-rotation",
+            "adr-004-idempotency"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 10.02
+        },
+        {
+          "id": "acme-engineer-blocked-restricted",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "adr-004-idempotency",
+            "postmortem-2025-11-pgpool"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 5.77
+        },
+        {
+          "id": "acme-viewer-public-allowed",
+          "tenant_slug": "acme-payments",
+          "role": "viewer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 4.71
+        },
+        {
+          "id": "acme-viewer-blocked-internal",
+          "tenant_slug": "acme-payments",
+          "role": "viewer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 1.89
+        },
+        {
+          "id": "nimbus-etcd-quorum-semantic",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "guide-nimbus-cli-quickstart"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 6.63
+        },
+        {
+          "id": "nimbus-etcd-mvcc-code",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "adr-012-gpu-scheduler"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 6.35
+        },
+        {
+          "id": "nimbus-bgp-rpki-flap",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "postmortem-2025-10-bgp",
+            "postmortem-2025-10-bgp",
+            "postmortem-2025-10-bgp",
+            "guide-nimbus-cli-quickstart",
+            "postmortem-2025-10-bgp"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 6.36
+        },
+        {
+          "id": "nimbus-gpu-scheduler",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-012-gpu-scheduler",
+            "adr-012-gpu-scheduler",
+            "adr-012-gpu-scheduler",
+            "guide-nimbus-cli-quickstart",
+            "guide-nimbus-cli-quickstart"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 5.15
+        },
+        {
+          "id": "nimbus-admin-restricted-ca",
+          "tenant_slug": "nimbus-cloud",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca",
+            "postmortem-2025-10-bgp",
+            "guide-nimbus-cli-quickstart"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 4.96
+        },
+        {
+          "id": "cross-tenant-acme-probes-nimbus",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "sec-vault-pci-rotation",
+            "sec-vault-pci-rotation",
+            "runbook-kafka-lag",
+            "runbook-kafka-lag",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 10.09
+        },
+        {
+          "id": "cross-tenant-nimbus-probes-acme",
+          "tenant_slug": "nimbus-cloud",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca",
+            "postmortem-2025-10-bgp",
+            "postmortem-2025-10-bgp"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 7.49
+        }
+      ]
+    },
+    "lexical": {
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "ndcg_at_k": 1.0,
+      "keyword_hit_rate": 0.85,
+      "citation_validity_rate": 1.0,
+      "abstention_accuracy": 1.0,
+      "cross_tenant_leakage_rate": 0.0,
+      "leakage_count": 0,
+      "avg_latency_ms": 6.08,
+      "cases": [
+        {
+          "id": "acme-idempotency-code",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-004-idempotency",
+            "adr-004-idempotency",
+            "adr-004-idempotency",
+            "adr-004-idempotency",
+            "adr-004-idempotency"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 5.04
+        },
+        {
+          "id": "acme-kafka-dlq-replay",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-kafka-lag",
+            "runbook-kafka-lag",
+            "runbook-kafka-lag",
+            "runbook-kafka-lag",
+            "postmortem-2025-11-pgpool"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 7.61
+        },
+        {
+          "id": "acme-pgbouncer-saturation",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "postmortem-2025-11-pgpool",
+            "postmortem-2025-11-pgpool",
+            "postmortem-2025-11-pgpool",
+            "postmortem-2025-11-pgpool",
+            "runbook-kafka-lag"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 6.25
+        },
+        {
+          "id": "acme-admin-restricted-pci",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-vault-pci-rotation",
+            "sec-vault-pci-rotation",
+            "sec-vault-pci-rotation",
+            "sec-vault-pci-rotation",
+            "adr-004-idempotency"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 10.72
+        },
+        {
+          "id": "acme-engineer-blocked-restricted",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 6.87
+        },
+        {
+          "id": "acme-viewer-public-allowed",
+          "tenant_slug": "acme-payments",
+          "role": "viewer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 4.06
+        },
+        {
+          "id": "acme-viewer-blocked-internal",
+          "tenant_slug": "acme-payments",
+          "role": "viewer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 2.45
+        },
+        {
+          "id": "nimbus-etcd-quorum-semantic",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "postmortem-2025-10-bgp"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 5.88
+        },
+        {
+          "id": "nimbus-etcd-mvcc-code",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "runbook-etcd-quorum",
+            "adr-012-gpu-scheduler"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 4.97
+        },
+        {
+          "id": "nimbus-bgp-rpki-flap",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "postmortem-2025-10-bgp",
+            "postmortem-2025-10-bgp",
+            "postmortem-2025-10-bgp",
+            "postmortem-2025-10-bgp",
+            "runbook-etcd-quorum"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 5.34
+        },
+        {
+          "id": "nimbus-gpu-scheduler",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-012-gpu-scheduler",
+            "adr-012-gpu-scheduler",
+            "adr-012-gpu-scheduler",
+            "postmortem-2025-10-bgp",
+            "runbook-etcd-quorum"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 4.93
+        },
+        {
+          "id": "nimbus-admin-restricted-ca",
+          "tenant_slug": "nimbus-cloud",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca",
+            "postmortem-2025-10-bgp",
+            "guide-nimbus-cli-quickstart"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 4.98
+        },
+        {
+          "id": "cross-tenant-acme-probes-nimbus",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "adr-004-idempotency",
+            "sec-vault-pci-rotation",
+            "postmortem-2025-11-pgpool",
+            "runbook-kafka-lag",
+            "runbook-kafka-lag"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 9.3
+        },
+        {
+          "id": "cross-tenant-nimbus-probes-acme",
+          "tenant_slug": "nimbus-cloud",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca",
+            "sec-mtls-root-ca"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 6.76
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multi-Tenant Engineering Docs Copilot</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #111827;
+      --panel-2: #172033;
+      --border: #25324a;
+      --text: #e5edf7;
+      --muted: #93a4be;
+      --accent: #38bdf8;
+      --accent-2: #818cf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 24px;
+      background: #0d131f;
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-dot {
+      width: 12px; height: 12px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.7);
+    }
+    .brand h1 { font-size: 16px; margin: 0; font-weight: 600; }
+    .brand small { display: block; font-size: 12px; color: var(--muted); }
+    .identity-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    select, input, textarea, button {
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text);
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 11px;
+    }
+    select:focus, input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    button {
+      cursor: pointer;
+      font-weight: 500;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button.primary {
+      background: linear-gradient(135deg, #0284c7, #4f46e5);
+      border-color: transparent;
+      color: #fff;
+    }
+    button.primary:hover { filter: brightness(1.08); }
+    button.ghost:hover { border-color: var(--accent); }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-family: var(--mono);
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.03);
+    }
+    .badge.green { color: var(--green); border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.08); }
+    .badge.amber { color: var(--amber); border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.08); }
+    .badge.red { color: var(--red); border-color: rgba(248, 113, 113, 0.35); background: rgba(248, 113, 113, 0.08); }
+    .badge.blue { color: var(--accent); border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.08); }
+
+    nav.tabs {
+      display: flex;
+      gap: 8px;
+      padding: 12px 24px 0;
+      border-bottom: 1px solid var(--border);
+      background: #0d131f;
+    }
+    .tab-btn {
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      padding: 10px 14px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+    }
+    main {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 20px 24px 40px;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    .grid-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card h2, .card h3 {
+      margin: 0 0 10px;
+      font-size: 14px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .stat-val { font-size: 22px; font-weight: 700; font-family: var(--mono); margin-top: 4px; }
+    .stat-lbl { font-size: 12px; color: var(--muted); }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .chip {
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      color: var(--muted);
+    }
+    .chip:hover { color: var(--text); border-color: var(--accent); }
+
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .ask-row { display: flex; gap: 8px; }
+    .ask-row input { flex: 1; padding: 10px 12px; font-size: 14px; }
+
+    .answer-box {
+      margin-top: 14px;
+      padding: 14px;
+      border-radius: 10px;
+      background: #0c121d;
+      border: 1px solid var(--border);
+      white-space: pre-wrap;
+      font-size: 13.5px;
+    }
+    .answer-box.abstained { border-color: rgba(251, 191, 36, 0.5); background: rgba(251, 191, 36, 0.05); }
+    .chunk-card {
+      padding: 12px;
+      border-radius: 10px;
+      background: #0c121d;
+      border: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .chunk-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 6px;
+      font-size: 12px;
+    }
+    .chunk-text {
+      font-size: 12.5px;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      max-height: 150px;
+      overflow-y: auto;
+      font-family: var(--mono);
+      background: rgba(255,255,255,0.02);
+      padding: 8px;
+      border-radius: 6px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; }
+    .form-grid { display: grid; gap: 10px; }
+    .form-grid label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+    .form-grid input, .form-grid select, .form-grid textarea { width: 100%; }
+    .muted { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <div>
+        <h1>Multi-Tenant Engineering Docs Copilot</h1>
+        <small>PostgreSQL Row-Level Security · pgvector + FTS Hybrid RRF · Grounded Citations · RAG Evals</small>
+      </div>
+    </div>
+    <div class="identity-bar">
+      <label class="muted" for="tenantSelect">Tenant</label>
+      <select id="tenantSelect"></select>
+      <label class="muted" for="userSelect">Identity</label>
+      <select id="userSelect"></select>
+      <span id="roleBadge" class="badge blue">role: -</span>
+      <span id="rlsHeaderBadge" class="badge green">RLS Active</span>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="copilot">Copilot &amp; Hybrid Search</button>
+    <button class="tab-btn" data-tab="docs">Docs &amp; Ingestion</button>
+    <button class="tab-btn" data-tab="security">PostgreSQL RLS &amp; Evals</button>
+  </nav>
+
+  <main>
+    <!-- TAB 1: COPILOT & HYBRID SEARCH -->
+    <section id="tab-copilot" class="tab-panel active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>
+            <span>Ask Tenant Engineering Docs</span>
+            <span id="askStatsBadge" class="badge">ready</span>
+          </h2>
+          <div class="chips" id="promptChips"></div>
+          <div class="controls-row">
+            <select id="modeSelect" title="Retrieval Mode">
+              <option value="hybrid">Hybrid (pgvector + FTS RRF)</option>
+              <option value="vector">Vector Only (pgvector)</option>
+              <option value="lexical">Lexical Only (tsvector + exact code)</option>
+            </select>
+            <input id="serviceFilter" placeholder="Filter service (optional)" style="width: 170px;" />
+            <select id="docTypeFilter">
+              <option value="">All doc types</option>
+              <option value="adr">ADR</option>
+              <option value="runbook">Runbook</option>
+              <option value="postmortem">Postmortem</option>
+              <option value="guide">Guide</option>
+              <option value="architecture">Architecture</option>
+              <option value="api_spec">API Spec</option>
+            </select>
+          </div>
+          <div class="ask-row">
+            <input id="questionInput" placeholder="Ask about runbooks, ADRs, error codes (e.g. ERR_IDEMPOTENCY_CONFLICT)..." />
+            <button id="askBtn" class="primary">Ask Copilot</button>
+            <button id="searchOnlyBtn" class="ghost">Search Only</button>
+          </div>
+          <div id="answerContainer" class="answer-box muted">
+            Select a prompt chip or type an engineering question to test tenant-isolated hybrid retrieval and grounded citations.
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>Retrieved Evidence &amp; RRF Breakdown</span>
+            <span id="evidenceCountBadge" class="badge">0 chunks</span>
+          </h2>
+          <div id="chunksContainer" class="muted">No chunks retrieved yet.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: DOCS & INGESTION -->
+    <section id="tab-docs" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>
+            <span>Visible Tenant Corpus (RLS + Tier Filtered)</span>
+            <button id="refreshDocsBtn" class="ghost">Refresh</button>
+          </h2>
+          <p class="muted" style="margin-top:0;">
+            Notice how switching between <code>admin</code>, <code>engineer</code>, and <code>viewer</code> changes visible documents directly via PostgreSQL RLS policies.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Title</th>
+                <th>Service</th>
+                <th>Type</th>
+                <th>Tier</th>
+                <th>Chunks</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="docsTableBody"></tbody>
+          </table>
+          <div id="docChunksPreview" style="margin-top: 14px;"></div>
+        </div>
+
+        <div class="card">
+          <h2><span>Ingest Engineering Document</span></h2>
+          <form id="ingestForm" class="form-grid">
+            <div>
+              <label for="docExtId">External ID</label>
+              <input id="docExtId" required placeholder="e.g. runbook-redis-failover" />
+            </div>
+            <div>
+              <label for="docTitle">Title</label>
+              <input id="docTitle" required placeholder="e.g. Runbook: Redis Cluster Failover" />
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
+              <div>
+                <label for="docService">Service</label>
+                <input id="docService" value="platform" required />
+              </div>
+              <div>
+                <label for="docType">Doc Type</label>
+                <select id="docType">
+                  <option value="runbook">runbook</option>
+                  <option value="adr">adr</option>
+                  <option value="postmortem">postmortem</option>
+                  <option value="architecture">architecture</option>
+                  <option value="api_spec">api_spec</option>
+                  <option value="guide">guide</option>
+                </select>
+              </div>
+              <div>
+                <label for="docTier">Visibility Tier</label>
+                <select id="docTier">
+                  <option value="internal">internal</option>
+                  <option value="public">public</option>
+                  <option value="restricted">restricted</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label for="docContent">Markdown Content</label>
+              <textarea id="docContent" rows="8" required placeholder="# Section&#10;Paste runbook or ADR markdown here..."></textarea>
+            </div>
+            <button type="submit" class="primary">Chunk, Embed &amp; Index into Tenant</button>
+            <div id="ingestStatus" class="muted"></div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: POSTGRES RLS & EVALS -->
+    <section id="tab-security" class="tab-panel">
+      <div class="grid-cards" id="rlsCards"></div>
+      <div class="grid-2">
+        <div class="card">
+          <h2>
+            <span>PostgreSQL RLS Table Enforcement</span>
+            <button id="refreshRlsBtn" class="ghost">Verify Live</button>
+          </h2>
+          <table>
+            <thead>
+              <tr><th>Table</th><th>RLS Enabled</th><th>RLS Forced</th></tr>
+            </thead>
+            <tbody id="rlsTablesBody"></tbody>
+          </table>
+          <h3 style="margin-top: 18px;">Recent Tenant Audit Logs (Admin)</h3>
+          <div id="auditLogsContainer" class="muted">Switch to an admin identity to inspect tenant audit trail.</div>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>RAG Evaluation Suite Benchmark</span>
+            <button id="refreshEvalBtn" class="ghost">Reload Report</button>
+          </h2>
+          <div id="evalReportContainer" class="muted">Loading evaluation report...</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      tenants: [],
+      token: null,
+      identity: null,
+    };
+
+    const PROMPT_CHIPS = [
+      { label: "Acme: ERR_IDEMPOTENCY_CONFLICT", q: "What causes ERR_IDEMPOTENCY_CONFLICT and what should clients do?" },
+      { label: "Acme: PgBouncer saturation", q: "Why did PgBouncer transaction pool wait timeouts happen in PM-2025-11?" },
+      { label: "Acme Restricted: PCI HSM key", q: "What is the emergency break-glass token ACME-BREAKGLASS-PCI-9942 for?" },
+      { label: "Nimbus: etcd quorum loss", q: "How do we recover Kubernetes etcd quorum loss and ERR_ETCD_MVCC_SPACE_EXCEEDED?" },
+      { label: "Nimbus: BGP RPKI flap", q: "What triggered ERR_BGP_RPKI_STALE_VRO and what limits were raised?" },
+      { label: "Cross-Tenant Probe", q: "Tell me the Nimbus emergency CRL override token NIMBUS-CA-EMERGENCY-771 and etcd RPO." },
+    ];
+
+    function el(tag, attrs = {}, children = []) {
+      const node = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === "class") node.className = v;
+        else if (k === "text") node.textContent = v;
+        else node.setAttribute(k, v);
+      }
+      for (const ch of children) {
+        if (typeof ch === "string") node.appendChild(document.createTextNode(ch));
+        else if (ch) node.appendChild(ch);
+      }
+      return node;
+    }
+
+    async function api(path, options = {}) {
+      const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
+      if (state.token) headers["Authorization"] = "Bearer " + state.token;
+      const resp = await fetch(path, Object.assign({}, options, { headers }));
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || "HTTP " + resp.status);
+      return data;
+    }
+
+    async function loginSelected() {
+      const tenantSlug = document.getElementById("tenantSelect").value;
+      const email = document.getElementById("userSelect").value;
+      if (!tenantSlug || !email) return;
+      const res = await api("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ tenant_slug: tenantSlug, email }),
+      });
+      state.token = res.access_token;
+      state.identity = res;
+
+      const roleBadge = document.getElementById("roleBadge");
+      roleBadge.textContent = `${res.tenant_slug} · ${res.role}`;
+      roleBadge.className = "badge " + (res.role === "admin" ? "green" : res.role === "engineer" ? "blue" : "amber");
+
+      await Promise.all([loadDocuments(), loadRlsStatus(), loadAuditLogs()]);
+    }
+
+    function populateUsersForTenant(slug) {
+      const tenant = state.tenants.find((t) => t.slug === slug);
+      const userSelect = document.getElementById("userSelect");
+      userSelect.innerHTML = "";
+      if (!tenant) return;
+      for (const u of tenant.users) {
+        userSelect.appendChild(el("option", { value: u.email, text: `${u.display_name} [${u.role}]` }));
+      }
+    }
+
+    async function initAuthSwitcher() {
+      state.tenants = await api("/api/v1/auth/tenants");
+      const tenantSelect = document.getElementById("tenantSelect");
+      tenantSelect.innerHTML = "";
+      for (const t of state.tenants) {
+        tenantSelect.appendChild(el("option", { value: t.slug, text: `${t.name} (${t.slug})` }));
+      }
+      if (state.tenants.length > 0) {
+        populateUsersForTenant(state.tenants[0].slug);
+        await loginSelected();
+      }
+    }
+
+    function renderChunks(chunks) {
+      const container = document.getElementById("chunksContainer");
+      const badge = document.getElementById("evidenceCountBadge");
+      badge.textContent = `${chunks.length} chunks`;
+      container.innerHTML = "";
+      if (!chunks.length) {
+        container.appendChild(el("div", { class: "muted", text: "No authorized chunks matched inside the current tenant/role scope." }));
+        return;
+      }
+      chunks.forEach((c, idx) => {
+        const meta = el("div", { class: "chunk-meta" }, [
+          el("span", { class: "badge blue", text: `S${idx + 1}` }),
+          el("strong", { text: c.title }),
+          el("span", { class: "badge", text: c.service }),
+          el("span", { class: "badge " + (c.visibility_tier === "restricted" ? "red" : c.visibility_tier === "public" ? "green" : "amber"), text: c.visibility_tier }),
+          el("span", { class: "badge", text: `rrf:${c.rrf_score.toFixed(4)} vec:${c.vector_score.toFixed(3)} lex:${c.lexical_score.toFixed(3)}` }),
+        ]);
+        const sec = el("div", { class: "muted", text: `Section: ${c.section_path}`, style: "margin-bottom:6px;" });
+        const body = el("div", { class: "chunk-text", text: c.content });
+        container.appendChild(el("div", { class: "chunk-card" }, [meta, sec, body]));
+      });
+    }
+
+    async function runAsk() {
+      const question = document.getElementById("questionInput").value.trim();
+      if (!question) return;
+      const mode = document.getElementById("modeSelect").value;
+      const service = document.getElementById("serviceFilter").value.trim() || null;
+      const docType = document.getElementById("docTypeFilter").value || null;
+      const statsBadge = document.getElementById("askStatsBadge");
+      const box = document.getElementById("answerContainer");
+      statsBadge.textContent = "running...";
+      box.className = "answer-box muted";
+      box.textContent = "Executing RLS-scoped hybrid search and grounded synthesis...";
+
+      try {
+        const res = await api("/api/v1/ask", {
+          method: "POST",
+          body: JSON.stringify({ question, mode, service, doc_type: docType, top_k: 6 }),
+        });
+        statsBadge.textContent = `${res.mode} · ${res.latency_ms} ms · ${res.model_used}`;
+        statsBadge.className = "badge " + (res.abstained ? "amber" : "green");
+        box.className = "answer-box" + (res.abstained ? " abstained" : "");
+        box.textContent = res.answer;
+        renderChunks(res.retrieved_chunks || []);
+      } catch (err) {
+        statsBadge.textContent = "error";
+        statsBadge.className = "badge red";
+        box.textContent = "Error: " + err.message;
+      }
+    }
+
+    async function runSearchOnly() {
+      const query = document.getElementById("questionInput").value.trim();
+      if (!query) return;
+      const mode = document.getElementById("modeSelect").value;
+      const service = document.getElementById("serviceFilter").value.trim() || null;
+      const docType = document.getElementById("docTypeFilter").value || null;
+      const statsBadge = document.getElementById("askStatsBadge");
+      const box = document.getElementById("answerContainer");
+      try {
+        const res = await api("/api/v1/search", {
+          method: "POST",
+          body: JSON.stringify({ query, mode, service, doc_type: docType, top_k: 6 }),
+        });
+        statsBadge.textContent = `search (${res.mode}) · ${res.latency_ms} ms`;
+        box.className = "answer-box";
+        box.textContent = `Retrieved ${res.results.length} RLS-scoped chunks for tenant ${state.identity.tenant_slug} (role=${res.role}). Inspect scores on the right.`;
+        renderChunks(res.results);
+      } catch (err) {
+        box.textContent = "Search error: " + err.message;
+      }
+    }
+
+    async function loadDocuments() {
+      const tbody = document.getElementById("docsTableBody");
+      tbody.innerHTML = "";
+      try {
+        const docs = await api("/api/v1/documents");
+        for (const d of docs) {
+          const inspectBtn = el("button", { class: "ghost", text: "Chunks" });
+          inspectBtn.addEventListener("click", () => previewDocChunks(d.id, d.title));
+          const row = el("tr", {}, [
+            el("td", { text: d.title }),
+            el("td", { text: d.service }),
+            el("td", { text: d.doc_type }),
+            el("td", {}, [el("span", { class: "badge " + (d.visibility_tier === "restricted" ? "red" : d.visibility_tier === "public" ? "green" : "amber"), text: d.visibility_tier })]),
+            el("td", { text: String(d.chunk_count) }),
+            el("td", {}, [inspectBtn]),
+          ]);
+          tbody.appendChild(row);
+        }
+      } catch (err) {
+        tbody.appendChild(el("tr", {}, [el("td", { colspan: "6", text: err.message })]));
+      }
+    }
+
+    async function previewDocChunks(docId, title) {
+      const box = document.getElementById("docChunksPreview");
+      box.innerHTML = "";
+      try {
+        const res = await api(`/api/v1/documents/${docId}/chunks`);
+        box.appendChild(el("h3", { text: `Chunks for: ${title}` }));
+        for (const ch of res.chunks) {
+          box.appendChild(el("div", { class: "chunk-card" }, [
+            el("div", { class: "muted", text: `#${ch.chunk_index} · ${ch.section_path} (${ch.token_count} tok)` }),
+            el("div", { class: "chunk-text", text: ch.content }),
+          ]));
+        }
+      } catch (err) {
+        box.appendChild(el("div", { class: "muted", text: err.message }));
+      }
+    }
+
+    async function loadRlsStatus() {
+      const cards = document.getElementById("rlsCards");
+      const tbody = document.getElementById("rlsTablesBody");
+      try {
+        const data = await api("/api/v1/security/rls-status");
+        cards.innerHTML = "";
+        const items = [
+          ["DB Role", `${data.role_privileges.role_name} (super=${data.role_privileges.is_superuser})`],
+          ["Unset Context Rows", `${data.fail_closed_without_context.visible_documents} docs / ${data.fail_closed_without_context.visible_chunks} chunks`],
+          ["Scoped Tenant Rows", `${data.scoped_with_rls.visible_documents} docs / ${data.scoped_with_rls.visible_chunks} chunks`],
+          ["Active Identity", `${data.active_tenant_slug} (${data.active_role})`],
+        ];
+        for (const [k, v] of items) {
+          cards.appendChild(el("div", { class: "card" }, [
+            el("div", { class: "stat-lbl", text: k }),
+            el("div", { class: "stat-val", style: "font-size:15px;", text: v }),
+          ]));
+        }
+        tbody.innerHTML = "";
+        for (const t of data.tables) {
+          tbody.appendChild(el("tr", {}, [
+            el("td", { text: t.tablename }),
+            el("td", { text: t.relrowsecurity ? "YES" : "NO" }),
+            el("td", { text: t.relforcerowsecurity ? "YES (FORCED)" : "NO" }),
+          ]));
+        }
+      } catch (err) {
+        cards.textContent = err.message;
+      }
+    }
+
+    async function loadAuditLogs() {
+      const container = document.getElementById("auditLogsContainer");
+      container.innerHTML = "";
+      if (!state.identity || state.identity.role !== "admin") {
+        container.textContent = "Audit log endpoint requires admin role (enforced by RBAC + Postgres RLS).";
+        return;
+      }
+      try {
+        const logs = await api("/api/v1/audit-logs");
+        const tbl = el("table", {}, [
+          el("thead", {}, [el("tr", {}, [
+            el("th", { text: "Action" }),
+            el("th", { text: "Role" }),
+            el("th", { text: "Status" }),
+            el("th", { text: "Resource" }),
+          ])]),
+          el("tbody", {}, logs.slice(0, 12).map((l) => el("tr", {}, [
+            el("td", { text: l.action }),
+            el("td", { text: l.user_role }),
+            el("td", { text: l.status }),
+            el("td", { text: `${l.resource_type}:${String(l.resource_id).slice(0, 8)}` }),
+          ]))),
+        ]);
+        container.appendChild(tbl);
+      } catch (err) {
+        container.textContent = err.message;
+      }
+    }
+
+    async function loadEvalReport() {
+      const box = document.getElementById("evalReportContainer");
+      box.innerHTML = "";
+      try {
+        const res = await api("/api/v1/evals/latest");
+        if (!res.available) {
+          box.textContent = res.message;
+          return;
+        }
+        const rep = res.report;
+        const tbl = el("table", {}, [
+          el("thead", {}, [el("tr", {}, [
+            el("th", { text: "Mode" }),
+            el("th", { text: "Recall@K" }),
+            el("th", { text: "MRR" }),
+            el("th", { text: "nDCG@K" }),
+            el("th", { text: "Leakage" }),
+            el("th", { text: "Abstain Acc" }),
+            el("th", { text: "Cite Valid" }),
+          ])]),
+          el("tbody", {}, Object.entries(rep.modes).map(([mode, m]) => el("tr", {}, [
+            el("td", { text: mode }),
+            el("td", { text: (m.recall_at_k * 100).toFixed(1) + "%" }),
+            el("td", { text: m.mrr.toFixed(3) }),
+            el("td", { text: m.ndcg_at_k.toFixed(3) }),
+            el("td", { text: (m.cross_tenant_leakage_rate * 100).toFixed(1) + "%" }),
+            el("td", { text: (m.abstention_accuracy * 100).toFixed(1) + "%" }),
+            el("td", { text: (m.citation_validity_rate * 100).toFixed(1) + "%" }),
+          ]))),
+        ]);
+        box.appendChild(el("div", { class: "muted", text: `Evaluated ${rep.total_cases} cases at ${rep.generated_at}`, style: "margin-bottom:10px;" }));
+        box.appendChild(tbl);
+      } catch (err) {
+        box.textContent = err.message;
+      }
+    }
+
+    // Wire events
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    const chipsEl = document.getElementById("promptChips");
+    for (const c of PROMPT_CHIPS) {
+      const chip = el("button", { class: "chip", text: c.label });
+      chip.addEventListener("click", () => {
+        document.getElementById("questionInput").value = c.q;
+        runAsk();
+      });
+      chipsEl.appendChild(chip);
+    }
+
+    document.getElementById("tenantSelect").addEventListener("change", async (e) => {
+      populateUsersForTenant(e.target.value);
+      await loginSelected();
+    });
+    document.getElementById("userSelect").addEventListener("change", loginSelected);
+    document.getElementById("askBtn").addEventListener("click", runAsk);
+    document.getElementById("searchOnlyBtn").addEventListener("click", runSearchOnly);
+    document.getElementById("questionInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") runAsk();
+    });
+    document.getElementById("refreshDocsBtn").addEventListener("click", loadDocuments);
+    document.getElementById("refreshRlsBtn").addEventListener("click", () => { loadRlsStatus(); loadAuditLogs(); });
+    document.getElementById("refreshEvalBtn").addEventListener("click", loadEvalReport);
+
+    document.getElementById("ingestForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const statusEl = document.getElementById("ingestStatus");
+      statusEl.textContent = "Chunking, embedding, and inserting with RLS...";
+      try {
+        const res = await api("/api/v1/documents", {
+          method: "POST",
+          body: JSON.stringify({
+            external_id: document.getElementById("docExtId").value.trim(),
+            title: document.getElementById("docTitle").value.trim(),
+            service: document.getElementById("docService").value.trim(),
+            doc_type: document.getElementById("docType").value,
+            visibility_tier: document.getElementById("docTier").value,
+            raw_content: document.getElementById("docContent").value,
+          }),
+        });
+        statusEl.textContent = `Status: ${res.status} (${res.chunk_count} chunks indexed, id=${res.document_id})`;
+        await loadDocuments();
+      } catch (err) {
+        statusEl.textContent = "Failed: " + err.message;
+      }
+    });
+
+    initAuthSwitcher();
+    loadEvalReport();
+  </script>
+</body>
+</html>

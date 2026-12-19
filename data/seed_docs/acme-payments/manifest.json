@@ -1,0 +1,47 @@
+[
+  {
+    "external_id": "adr-004-idempotency",
+    "title": "ADR-004: Distributed Idempotency Keys & Conflict Handling",
+    "service": "payments-api",
+    "doc_type": "adr",
+    "visibility_tier": "internal",
+    "filename": "adr-004-idempotency.md",
+    "metadata": { "owner": "payments-core", "status": "accepted" }
+  },
+  {
+    "external_id": "runbook-kafka-lag",
+    "title": "Runbook: Ledger Settlement Kafka Consumer Lag & DLQ Replay",
+    "service": "ledger-consumer",
+    "doc_type": "runbook",
+    "visibility_tier": "internal",
+    "filename": "runbook-kafka-lag.md",
+    "metadata": { "owner": "streaming-sre", "tier": "tier-1" }
+  },
+  {
+    "external_id": "postmortem-2025-11-pgpool",
+    "title": "Postmortem PM-2025-11: PgBouncer Pool Exhaustion During Settlement",
+    "service": "core-ledger",
+    "doc_type": "postmortem",
+    "visibility_tier": "internal",
+    "filename": "postmortem-2025-11-pgpool.md",
+    "metadata": { "severity": "SEV-1", "date": "2025-11-28" }
+  },
+  {
+    "external_id": "sec-vault-pci-rotation",
+    "title": "Restricted Security Runbook: PCI HSM Root Key Rotation Ceremony",
+    "service": "security-vault",
+    "doc_type": "runbook",
+    "visibility_tier": "restricted",
+    "filename": "sec-vault-pci-rotation.md",
+    "metadata": { "compliance": "PCI-DSS-4.0", "classification": "restricted" }
+  },
+  {
+    "external_id": "guide-local-dev-onboarding",
+    "title": "Engineering Guide: Acme Payments Local Onboarding & Sandbox",
+    "service": "platform",
+    "doc_type": "guide",
+    "visibility_tier": "public",
+    "filename": "guide-local-dev-onboarding.md",
+    "metadata": { "audience": "all-engineers" }
+  }
+]
