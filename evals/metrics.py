@@ -5,6 +5,14 @@ from __future__ import annotations
 import math
 
 
+def hit_rate_at_k(retrieved_doc_ids: list[str], expected_doc_ids: list[str]) -> float:
+    """1.0 if at least one expected document appears in top-k retrieved docs, else 0.0."""
+    if not expected_doc_ids:
+        return 1.0
+    retrieved_set = set(retrieved_doc_ids)
+    return 1.0 if any(doc_id in retrieved_set for doc_id in expected_doc_ids) else 0.0
+
+
 def recall_at_k(retrieved_doc_ids: list[str], expected_doc_ids: list[str]) -> float:
     """Fraction of expected documents appearing anywhere in top-k unique retrieved doc IDs."""
     if not expected_doc_ids:

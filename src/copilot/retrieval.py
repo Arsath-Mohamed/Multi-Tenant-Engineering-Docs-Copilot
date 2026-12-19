@@ -72,12 +72,13 @@ class HybridRetriever:
         mode: RetrievalMode = "hybrid",
         service: str | None = None,
         doc_type: DocType | None = None,
+        use_or_fallback: bool = True,
     ) -> tuple[list[RetrievedChunk], float]:
         """Run RLS-enforced retrieval and return (chunks, latency_ms)."""
         t0 = time.perf_counter()
         query_vec = Vector(self.embedder.embed_query(query))
         exact_codes = extract_exact_identifiers(query)
-        or_tsquery = build_relaxed_or_tsquery(query)
+        or_tsquery = build_relaxed_or_tsquery(query) if use_or_fallback else ""
         candidate_limit = max(top_k * 6, 36)
         rrf_k = self.settings.hybrid_rrf_k
         vec_weight = self.settings.hybrid_vector_weight

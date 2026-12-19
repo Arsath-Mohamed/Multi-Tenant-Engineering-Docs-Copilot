@@ -4,7 +4,7 @@ install:
 	python -m pip install -e ".[local,dev]"
 
 lint:
-	ruff check src tests evals
+	ruff check src tests evals scripts
 
 test:
 	pytest -v

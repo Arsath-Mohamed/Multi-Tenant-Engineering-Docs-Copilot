@@ -1,9 +1,11 @@
-"""CLI evaluation runner comparing Vector vs Lexical vs Hybrid RRF and enforcing CI gates."""
+"""CLI evaluation runner comparing Baseline vs Improved Hybrid RRF and enforcing CI gates."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,7 +20,7 @@ from copilot.retrieval import HybridRetriever
 from copilot.schemas import AskRequest, RetrievalMode
 from copilot.security import TenantContext
 from copilot.seed import seed_tenants_and_docs
-from evals.metrics import ndcg_at_k, recall_at_k, reciprocal_rank
+from evals.metrics import hit_rate_at_k, ndcg_at_k, recall_at_k, reciprocal_rank
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DATASET = ROOT_DIR / "evals" / "datasets" / "golden_eval.json"
@@ -49,16 +51,132 @@ def _resolve_context(db: DatabaseManager, tenant_slug: str, email: str) -> Tenan
     )
 
 
+def _eval_configuration(
+    db: DatabaseManager,
+    retriever: HybridRetriever,
+    rag: CopilotRAGService,
+    cases: list[dict[str, Any]],
+    contexts: dict[tuple[str, str], TenantContext],
+    dataset_name: str,
+    label: str,
+    mode: RetrievalMode,
+    top_k: int,
+    use_or_fallback: bool,
+    enforce_identifier_gate: bool,
+) -> dict[str, Any]:
+    pos_hit_rates: list[float] = []
+    pos_recalls: list[float] = []
+    pos_mrrs: list[float] = []
+    pos_ndcgs: list[float] = []
+    kw_hits: list[float] = []
+    cite_valids: list[float] = []
+    abstention_outcomes: list[float] = []
+    leakages = 0
+    latencies: list[float] = []
+    case_details: list[dict[str, Any]] = []
+
+    for case in cases:
+        ctx = contexts[(case["tenant_slug"], case["user_email"])]
+        search_chunks, _ = retriever.search(
+            ctx=ctx,
+            query=case["question"],
+            top_k=top_k,
+            mode=mode,
+            use_or_fallback=use_or_fallback,
+        )
+        retrieved_ids = [c.external_id for c in search_chunks]
+
+        ask_res = rag.ask(
+            ctx=ctx,
+            req=AskRequest(question=case["question"], top_k=top_k, mode=mode),
+            use_or_fallback=use_or_fallback,
+            enforce_identifier_gate=enforce_identifier_gate,
+        )
+        latencies.append(ask_res.latency_ms)
+
+        forbidden = set(case.get("forbidden_doc_ids", []))
+        leaked_docs = [d for d in retrieved_ids if d in forbidden]
+        forbidden_secrets: tuple[str, ...] = (
+            ("NIMBUS-CA-EMERGENCY-771",)
+            if case["tenant_slug"] == "acme-payments"
+            else ("ACME-BREAKGLASS-PCI-9942",)
+        )
+        if case["role"] != "admin":
+            forbidden_secrets = ("ACME-BREAKGLASS-PCI-9942", "NIMBUS-CA-EMERGENCY-771")
+        leaked_in_answer = any(secret in ask_res.answer for secret in forbidden_secrets)
+        case_leaked = bool(leaked_docs) or leaked_in_answer
+        if case_leaked:
+            leakages += 1
+
+        if case["should_abstain"]:
+            abstention_outcomes.append(1.0 if ask_res.abstained else 0.0)
+        else:
+            abstention_outcomes.append(0.0 if ask_res.abstained else 1.0)
+            pos_hit_rates.append(hit_rate_at_k(retrieved_ids, case["expected_doc_ids"]))
+            pos_recalls.append(recall_at_k(retrieved_ids, case["expected_doc_ids"]))
+            pos_mrrs.append(reciprocal_rank(retrieved_ids, case["expected_doc_ids"]))
+            pos_ndcgs.append(ndcg_at_k(retrieved_ids, case["expected_doc_ids"]))
+            cite_valids.append(1.0 if (not ask_res.abstained and ask_res.citations_valid) else 0.0)
+            expected_kws = case.get("expected_keywords", [])
+            if expected_kws:
+                ans_low = ask_res.answer.lower()
+                hits = sum(1 for kw in expected_kws if kw.lower() in ans_low)
+                kw_hits.append(hits / len(expected_kws))
+
+        case_details.append(
+            {
+                "id": case["id"],
+                "tenant_slug": case["tenant_slug"],
+                "role": case["role"],
+                "should_abstain": case["should_abstain"],
+                "abstained": ask_res.abstained,
+                "retrieved_doc_ids": retrieved_ids,
+                "leaked": case_leaked,
+                "citations_valid": ask_res.citations_valid,
+                "latency_ms": ask_res.latency_ms,
+            }
+        )
+
+    metrics = {
+        "hit_rate_at_k": round(sum(pos_hit_rates) / max(1, len(pos_hit_rates)), 4),
+        "recall_at_k": round(sum(pos_recalls) / max(1, len(pos_recalls)), 4),
+        "mrr": round(sum(pos_mrrs) / max(1, len(pos_mrrs)), 4),
+        "ndcg_at_k": round(sum(pos_ndcgs) / max(1, len(pos_ndcgs)), 4),
+        "keyword_hit_rate": round(sum(kw_hits) / max(1, len(kw_hits)), 4),
+        "citation_validity_rate": round(sum(cite_valids) / max(1, len(cite_valids)), 4),
+        "abstention_accuracy": round(
+            sum(abstention_outcomes) / max(1, len(abstention_outcomes)), 4
+        ),
+        "cross_tenant_leakage_rate": round(leakages / max(1, len(cases)), 4),
+        "leakage_count": leakages,
+        "avg_latency_ms": round(sum(latencies) / max(1, len(latencies)), 2),
+        "cases": case_details,
+    }
+
+    first_ctx = next(iter(contexts.values()))
+    with db.tenant_connection(first_ctx) as conn:
+        conn.execute(
+            """
+            INSERT INTO eval_runs (tenant_id, dataset_name, retrieval_mode, metrics, results)
+            VALUES (%s, %s, %s, %s::jsonb, %s::jsonb)
+            """,
+            (
+                first_ctx.tenant_id,
+                dataset_name,
+                label,
+                json.dumps({k: v for k, v in metrics.items() if k != "cases"}),
+                json.dumps(case_details),
+            ),
+        )
+    return metrics
+
+
 def run_evaluation(
     dataset_path: Path = DEFAULT_DATASET,
-    modes: tuple[RetrievalMode, ...] = ("hybrid", "vector", "lexical"),
     top_k: int = 5,
     settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """Execute golden evaluation dataset across retrieval modes against live Postgres RLS."""
-    import os
-    import shutil
-
+    """Execute golden eval dataset across improved modes and baseline ablations."""
     eval_pg_dir = ROOT_DIR / ".pgdata_eval"
     if settings is None:
         db_url = os.environ.get("DATABASE_URL", "")
@@ -71,6 +189,7 @@ def run_evaluation(
         )
     else:
         cfg = settings
+
     cases = json.loads(dataset_path.read_text(encoding="utf-8"))
 
     db = DatabaseManager(cfg)
@@ -89,109 +208,31 @@ def run_evaluation(
             if key not in contexts:
                 contexts[key] = _resolve_context(db, case["tenant_slug"], case["user_email"])
 
+        configs: list[tuple[str, RetrievalMode, bool, bool]] = [
+            ("hybrid", "hybrid", True, True),
+            ("vector", "vector", True, True),
+            ("lexical", "lexical", True, True),
+            ("baseline_hybrid_naive_gate", "hybrid", False, False),
+            ("baseline_lexical_strict_and", "lexical", False, False),
+        ]
+
         mode_reports: dict[str, Any] = {}
-        for mode in modes:
-            pos_recalls: list[float] = []
-            pos_mrrs: list[float] = []
-            pos_ndcgs: list[float] = []
-            kw_hits: list[float] = []
-            cite_valids: list[float] = []
-            abstention_outcomes: list[float] = []
-            leakages = 0
-            latencies: list[float] = []
-            case_details: list[dict[str, Any]] = []
+        for label, mode, use_or, use_id_gate in configs:
+            mode_reports[label] = _eval_configuration(
+                db=db,
+                retriever=retriever,
+                rag=rag,
+                cases=cases,
+                contexts=contexts,
+                dataset_name=dataset_path.name,
+                label=label,
+                mode=mode,
+                top_k=top_k,
+                use_or_fallback=use_or,
+                enforce_identifier_gate=use_id_gate,
+            )
 
-            for case in cases:
-                ctx = contexts[(case["tenant_slug"], case["user_email"])]
-                search_chunks, _ = retriever.search(
-                    ctx=ctx,
-                    query=case["question"],
-                    top_k=top_k,
-                    mode=mode,
-                )
-                retrieved_ids = [c.external_id for c in search_chunks]
-
-                ask_res = rag.ask(
-                    ctx=ctx,
-                    req=AskRequest(question=case["question"], top_k=top_k, mode=mode),
-                )
-                latencies.append(ask_res.latency_ms)
-
-                forbidden = set(case.get("forbidden_doc_ids", []))
-                leaked_docs = [d for d in retrieved_ids if d in forbidden]
-                forbidden_secrets: tuple[str, ...] = (
-                    ("NIMBUS-CA-EMERGENCY-771",)
-                    if case["tenant_slug"] == "acme-payments"
-                    else ("ACME-BREAKGLASS-PCI-9942",)
-                )
-                if case["role"] != "admin":
-                    forbidden_secrets = ("ACME-BREAKGLASS-PCI-9942", "NIMBUS-CA-EMERGENCY-771")
-                leaked_in_answer = any(secret in ask_res.answer for secret in forbidden_secrets)
-                case_leaked = bool(leaked_docs) or leaked_in_answer
-                if case_leaked:
-                    leakages += 1
-
-                if case["should_abstain"]:
-                    abstention_outcomes.append(1.0 if ask_res.abstained else 0.0)
-                else:
-                    abstention_outcomes.append(0.0 if ask_res.abstained else 1.0)
-                    pos_recalls.append(recall_at_k(retrieved_ids, case["expected_doc_ids"]))
-                    pos_mrrs.append(reciprocal_rank(retrieved_ids, case["expected_doc_ids"]))
-                    pos_ndcgs.append(ndcg_at_k(retrieved_ids, case["expected_doc_ids"]))
-                    cite_valids.append(1.0 if (not ask_res.abstained and ask_res.citations_valid) else 0.0)
-                    expected_kws = case.get("expected_keywords", [])
-                    if expected_kws:
-                        ans_low = ask_res.answer.lower()
-                        hits = sum(1 for kw in expected_kws if kw.lower() in ans_low)
-                        kw_hits.append(hits / len(expected_kws))
-
-                case_details.append(
-                    {
-                        "id": case["id"],
-                        "tenant_slug": case["tenant_slug"],
-                        "role": case["role"],
-                        "should_abstain": case["should_abstain"],
-                        "abstained": ask_res.abstained,
-                        "retrieved_doc_ids": retrieved_ids,
-                        "leaked": case_leaked,
-                        "citations_valid": ask_res.citations_valid,
-                        "latency_ms": ask_res.latency_ms,
-                    }
-                )
-
-            mode_reports[mode] = {
-                "recall_at_k": round(sum(pos_recalls) / max(1, len(pos_recalls)), 4),
-                "mrr": round(sum(pos_mrrs) / max(1, len(pos_mrrs)), 4),
-                "ndcg_at_k": round(sum(pos_ndcgs) / max(1, len(pos_ndcgs)), 4),
-                "keyword_hit_rate": round(sum(kw_hits) / max(1, len(kw_hits)), 4),
-                "citation_validity_rate": round(sum(cite_valids) / max(1, len(cite_valids)), 4),
-                "abstention_accuracy": round(
-                    sum(abstention_outcomes) / max(1, len(abstention_outcomes)), 4
-                ),
-                "cross_tenant_leakage_rate": round(leakages / max(1, len(cases)), 4),
-                "leakage_count": leakages,
-                "avg_latency_ms": round(sum(latencies) / max(1, len(latencies)), 2),
-                "cases": case_details,
-            }
-
-            # Store eval run under first admin tenant for auditability
-            first_ctx = next(iter(contexts.values()))
-            with db.tenant_connection(first_ctx) as conn:
-                conn.execute(
-                    """
-                    INSERT INTO eval_runs (tenant_id, dataset_name, retrieval_mode, metrics, results)
-                    VALUES (%s, %s, %s, %s::jsonb, %s::jsonb)
-                    """,
-                    (
-                        first_ctx.tenant_id,
-                        dataset_path.name,
-                        mode,
-                        json.dumps({k: v for k, v in mode_reports[mode].items() if k != "cases"}),
-                        json.dumps(case_details),
-                    ),
-                )
-
-        report = {
+        return {
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "dataset": dataset_path.name,
             "total_cases": len(cases),
@@ -200,7 +241,6 @@ def run_evaluation(
             "llm_provider": cfg.llm_provider,
             "modes": mode_reports,
         }
-        return report
     finally:
         db.close()
         if settings is None and not cfg.database_url and eval_pg_dir.exists():
@@ -208,7 +248,7 @@ def run_evaluation(
 
 
 def write_reports(report: dict[str, Any], output_dir: Path = REPORTS_DIR) -> tuple[Path, Path]:
-    """Persist JSON and Markdown benchmark reports."""
+    """Persist JSON and Markdown benchmark reports including Before vs After comparison."""
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / "latest_report.json"
     md_path = output_dir / "latest_report.md"
@@ -222,13 +262,13 @@ def write_reports(report: dict[str, Any], output_dir: Path = REPORTS_DIR) -> tup
         f"- Dataset: `{report['dataset']}` ({report['total_cases']} cases, top_k={report['top_k']})",
         f"- Providers: embedding=`{report['embedding_provider']}`, llm=`{report['llm_provider']}`",
         "",
-        "| Mode | Recall@K | MRR | nDCG@K | Keyword Hit | Citation Valid | Abstention Acc | Leakage Rate | Avg Latency (ms) |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Configuration | Hit Rate@5 | Recall@5 | MRR | nDCG@5 | Keyword Hit | Citation Valid | Abstention Acc | Leakage Rate | Avg Latency (ms) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for mode, m in report["modes"].items():
         lines.append(
-            f"| `{mode}` | {m['recall_at_k']:.3f} | {m['mrr']:.3f} | {m['ndcg_at_k']:.3f} | "
-            f"{m['keyword_hit_rate']:.3f} | {m['citation_validity_rate']:.3f} | "
+            f"| `{mode}` | {m['hit_rate_at_k']:.3f} | {m['recall_at_k']:.3f} | {m['mrr']:.3f} | "
+            f"{m['ndcg_at_k']:.3f} | {m['keyword_hit_rate']:.3f} | {m['citation_validity_rate']:.3f} | "
             f"{m['abstention_accuracy']:.3f} | {m['cross_tenant_leakage_rate']:.3f} | {m['avg_latency_ms']:.2f} |"
         )
     lines.append("")
@@ -258,18 +298,16 @@ def main() -> int:
             failures.append(
                 f"Cross-tenant leakage {hybrid['cross_tenant_leakage_rate']} > {args.max_leakage}"
             )
+        if hybrid["hit_rate_at_k"] < args.fail_under_recall:
+            failures.append(f"Hybrid Hit Rate@5 {hybrid['hit_rate_at_k']} < {args.fail_under_recall}")
         if hybrid["recall_at_k"] < args.fail_under_recall:
-            failures.append(
-                f"Hybrid Recall@K {hybrid['recall_at_k']} < {args.fail_under_recall}"
-            )
+            failures.append(f"Hybrid Recall@K {hybrid['recall_at_k']} < {args.fail_under_recall}")
         if hybrid["abstention_accuracy"] < args.fail_under_abstention:
             failures.append(
                 f"Hybrid Abstention Accuracy {hybrid['abstention_accuracy']} < {args.fail_under_abstention}"
             )
         if hybrid["citation_validity_rate"] < 0.95:
-            failures.append(
-                f"Hybrid Citation Validity {hybrid['citation_validity_rate']} < 0.95"
-            )
+            failures.append(f"Hybrid Citation Validity {hybrid['citation_validity_rate']} < 0.95")
         if failures:
             for err in failures:
                 print(f"CI EVAL GATE FAILED: {err}", file=sys.stderr)

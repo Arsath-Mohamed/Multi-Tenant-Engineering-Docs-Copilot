@@ -75,6 +75,7 @@ class CopilotRAGService:
         question: str,
         chunks: list[RetrievedChunk],
         mode: str,
+        enforce_identifier_gate: bool = True,
     ) -> bool:
         if not chunks:
             return False
@@ -101,7 +102,7 @@ class CopilotRAGService:
             f"{c.title} {c.section_path} {c.service} {c.content}".lower() for c in chunks[:3]
         )
 
-        if exact_codes:
+        if enforce_identifier_gate and exact_codes:
             # Abstain if none of the explicit technical identifiers appear in scoped chunks
             return any(code in combined_text for code in exact_codes)
 
@@ -109,7 +110,7 @@ class CopilotRAGService:
             return top_vec >= self.settings.min_vector_similarity
 
         overlap = sum(1 for tok in q_tokens if tok in combined_text)
-        min_overlap = 2 if len(q_tokens) >= 4 else 1
+        min_overlap = (2 if len(q_tokens) >= 4 else 1) if enforce_identifier_gate else 1
         return overlap >= min_overlap and (
             top_vec >= self.settings.min_vector_similarity or top_lex >= 0.05
         )
@@ -128,7 +129,10 @@ class CopilotRAGService:
             base_boost = max(0.0, 1.2 - (idx - 1) * 0.25)
             raw_parts = _SENTENCE_SPLIT_RE.split(chunk.content)
             for part in raw_parts:
-                line = part.strip(" \t\r\n-*>#`")
+                line = part.strip(" \t\r\n-*>#")
+                line = line.replace("**", "").strip()
+                if line.count("`") % 2 == 1:
+                    line = line.replace("`", "")
                 if len(line) < 12 or line.startswith("```"):
                     continue
                 norm = line.lower()
@@ -138,6 +142,8 @@ class CopilotRAGService:
 
                 tok_hits = sum(1 for tok in q_tokens if tok in norm)
                 code_hits = sum(2 for code in exact_codes if code in norm)
+                if idx > 1 and tok_hits == 0 and code_hits == 0:
+                    continue
                 score = base_boost + tok_hits * 1.1 + code_hits * 2.0
                 if len(line) > 260:
                     line = line[:257].rstrip() + "..."
@@ -200,7 +206,14 @@ class CopilotRAGService:
         text = (interaction.output_text or "").strip()
         return text, self.settings.gemini_model
 
-    def ask(self, ctx: TenantContext, req: AskRequest) -> AskResponse:
+    def ask(
+        self,
+        ctx: TenantContext,
+        req: AskRequest,
+        *,
+        use_or_fallback: bool = True,
+        enforce_identifier_gate: bool = True,
+    ) -> AskResponse:
         """Execute tenant-isolated hybrid retrieval, grounded synthesis, and audit logging."""
         t0 = time.perf_counter()
         chunks, _retrieval_ms = self.retriever.search(
@@ -210,9 +223,15 @@ class CopilotRAGService:
             mode=req.mode,
             service=req.service,
             doc_type=req.doc_type,
+            use_or_fallback=use_or_fallback,
         )
 
-        sufficient = self._has_sufficient_evidence(req.question, chunks, req.mode)
+        sufficient = self._has_sufficient_evidence(
+            req.question,
+            chunks,
+            req.mode,
+            enforce_identifier_gate=enforce_identifier_gate,
+        )
         abstained = False
         model_used = "extractive-grounded-v1"
 

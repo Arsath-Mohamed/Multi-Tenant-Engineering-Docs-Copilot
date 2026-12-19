@@ -667,17 +667,17 @@
         const rep = res.report;
         const tbl = el("table", {}, [
           el("thead", {}, [el("tr", {}, [
-            el("th", { text: "Mode" }),
-            el("th", { text: "Recall@K" }),
+            el("th", { text: "Configuration" }),
+            el("th", { text: "Hit Rate@5" }),
             el("th", { text: "MRR" }),
-            el("th", { text: "nDCG@K" }),
+            el("th", { text: "nDCG@5" }),
             el("th", { text: "Leakage" }),
             el("th", { text: "Abstain Acc" }),
             el("th", { text: "Cite Valid" }),
           ])]),
           el("tbody", {}, Object.entries(rep.modes).map(([mode, m]) => el("tr", {}, [
             el("td", { text: mode }),
-            el("td", { text: (m.recall_at_k * 100).toFixed(1) + "%" }),
+            el("td", { text: ((m.hit_rate_at_k ?? m.recall_at_k) * 100).toFixed(1) + "%" }),
             el("td", { text: m.mrr.toFixed(3) }),
             el("td", { text: m.ndcg_at_k.toFixed(3) }),
             el("td", { text: (m.cross_tenant_leakage_rate * 100).toFixed(1) + "%" }),

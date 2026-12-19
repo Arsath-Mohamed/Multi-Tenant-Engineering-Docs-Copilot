@@ -15,6 +15,7 @@ htmlcov/
 
 # Local databases & caches
 .pgdata/
+.pgdata_demo/
 .pgdata_eval/
 .pgdata_test/
 .uv-cache/

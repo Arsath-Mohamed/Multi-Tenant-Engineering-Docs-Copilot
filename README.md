@@ -50,22 +50,24 @@ flowchart LR
 
 ## Quick Start
 
-### Option A: Zero-Config Local Run (Embedded PostgreSQL 18.6 + pgvector)
+### Option A: One-Command Local Run (Embedded PostgreSQL 18.6 + pgvector)
 
 No separate Docker or PostgreSQL daemon installation required on Windows/macOS/Linux:
 
-```bash
-python -m venv .venv
-# Windows PowerShell:
-.\.venv\Scripts\Activate.ps1
-# macOS/Linux:
-# source .venv/bin/activate
-
-pip install -e ".[local,dev]"
-uvicorn copilot.app:app --reload --port 8000
+```powershell
+# Windows (auto-creates .venv if missing, installs deps, starts Postgres + FastAPI UI):
+.\run.ps1
 ```
 
-Open `http://127.0.0.1:8000` for the interactive Engineering Copilot Web Console (or `http://127.0.0.1:8000/docs` for Swagger OpenAPI).
+```bash
+# macOS / Linux:
+./run.sh
+
+# Or inside an active environment:
+python -m copilot --port 8000
+```
+
+Open `http://127.0.0.1:8000` for the interactive Engineering Copilot Web Console (or `http://127.0.0.1:8000/docs` for Swagger OpenAPI). See [DEMO.md](DEMO.md) or run `python scripts/demo_walkthrough.py` for the 2-minute interactive walkthrough.
 
 ### Option B: Docker Compose (`pgvector/pgvector:pg16`)
 
@@ -76,18 +78,20 @@ docker compose up --build
 ### Run Tests & RAG Evaluation Benchmark
 
 ```bash
-ruff check src tests evals
+ruff check src tests evals scripts
 pytest -v
 python -m evals.runner --ci --fail-under-recall 0.85 --fail-under-abstention 0.90 --max-leakage 0.0
 ```
 
-#### Latest Measured Benchmark (`evals/datasets/golden_eval.json`, 14 cases, `top_k=5`)
+#### Before vs. After Improvements (`evals/datasets/golden_eval.json`, 14 cases, `top_k=5`)
 
-| Mode | Recall@K | MRR | nDCG@K | Keyword Hit | Citation Valid | Abstention Acc | Leakage Rate | Avg Latency (ms) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `hybrid` | 1.000 | 1.000 | 1.000 | 0.850 | 1.000 | 1.000 | 0.000 | 7.77 |
-| `vector` | 1.000 | 1.000 | 1.000 | 0.783 | 0.900 | 0.929 | 0.000 | 6.61 |
-| `lexical` | 1.000 | 1.000 | 1.000 | 0.850 | 1.000 | 1.000 | 0.000 | 6.08 |
+| Configuration | Hit Rate@5 | Recall@5 | MRR | nDCG@5 | Keyword Hit | Citation Valid | Abstention Acc | Leakage Rate | Avg Latency (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `hybrid` (Improved: RRF + OR fallback + ID gate) | **1.000** | **1.000** | **1.000** | **1.000** | **0.850** | **1.000** | **1.000** | **0.000** | 6.99 |
+| `vector` (Dense pgvector only) | 1.000 | 1.000 | 1.000 | 1.000 | 0.783 | 0.900 | 0.929 | 0.000 | 6.02 |
+| `lexical` (FTS + exact code + OR fallback) | 1.000 | 1.000 | 1.000 | 1.000 | 0.850 | 1.000 | 1.000 | 0.000 | 6.17 |
+| `baseline_hybrid_naive_gate` (Before ID gate) | 1.000 | 1.000 | 1.000 | 1.000 | 0.850 | 1.000 | 0.929 | 0.000 | 3.73 |
+| `baseline_lexical_strict_and` (Before OR fallback) | 0.700 | 0.700 | 0.700 | 0.700 | 0.483 | 0.700 | 0.786 | 0.000 | 3.37 |
 
 ### Optional: Enable Google Gemini Embeddings & Generation
 
