@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     max_document_bytes: int = 1_048_576
     max_chunks_per_document: int = 1200
     max_chunks_per_tenant: int = 5000
+    max_pdf_pages: int = 100
+    max_extracted_text_bytes: int = 2_097_152
 
     # Embedding & generation providers
     embedding_provider: Literal["local", "gemini"] = "local"
@@ -81,7 +83,7 @@ class Settings(BaseSettings):
     gemini_embedding_model: str = "gemini-embedding-001"
 
     llm_provider: Literal["extractive", "gemini"] = "extractive"
-    gemini_model: str = "gemini-4-hydrogen"
+    gemini_model: str = "gemini-3.5-flash-lite"
     gemini_api_key: str = ""
 
     # Hybrid retrieval & grounding thresholds
@@ -109,8 +111,8 @@ def embedding_model_signature(settings: Settings) -> str:
     return f"local:technical-v1:{settings.embedding_dim}"
 
 
-def validate_security_settings(settings: Settings) -> None:
-    """Fail closed if AUTH_SECRET is missing/weak or EMBEDDING_DIM mismatches schema."""
+def validate_security_settings(settings: Settings, *, workers: int = 1) -> None:
+    """Fail closed if AUTH_SECRET is missing/weak, EMBEDDING_DIM mismatches, or workers config is unsafe."""
     secret = (settings.auth_secret or "").strip()
     if len(secret) < 32:
         raise RuntimeError(
@@ -125,6 +127,15 @@ def validate_security_settings(settings: Settings) -> None:
         raise RuntimeError(
             f"EMBEDDING_DIM={settings.embedding_dim} does not match schema vector({SUPPORTED_EMBEDDING_DIM})."
         )
+    if workers > 1:
+        if not (settings.database_url or "").strip():
+            raise RuntimeError(
+                "Multi-worker mode (--workers > 1) requires an external PostgreSQL DATABASE_URL."
+            )
+        if not (settings.app_db_password or "").strip() or not (settings.auth_db_password or "").strip():
+            raise RuntimeError(
+                "Multi-worker mode (--workers > 1) requires explicit APP_DB_PASSWORD and AUTH_DB_PASSWORD."
+            )
 
 
 @lru_cache(maxsize=1)

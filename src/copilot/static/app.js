@@ -44,16 +44,42 @@ function showWorkspace(identity) {
   roleBadge.className = "badge " + (identity.role === "admin" ? "green" : identity.role === "engineer" ? "blue" : "amber");
 }
 
+function resetWorkspaceDom() {
+  document.getElementById("loginPassword").value = "";
+  document.getElementById("loginError").textContent = "";
+  document.getElementById("questionInput").value = "";
+  document.getElementById("serviceFilter").value = "";
+  document.getElementById("docTypeFilter").value = "";
+  const stats = document.getElementById("askStatsBadge");
+  stats.textContent = "ready";
+  stats.className = "badge";
+  const ansBox = document.getElementById("answerContainer");
+  ansBox.className = "answer-box muted";
+  ansBox.textContent = "Enter an engineering question to run tenant-isolated hybrid retrieval with PII masking and grounded citations.";
+  document.getElementById("evidenceCountBadge").textContent = "0 chunks";
+  document.getElementById("chunksContainer").textContent = "No chunks retrieved yet.";
+  document.getElementById("docsTableBody").innerHTML = "";
+  document.getElementById("docChunksPreview").innerHTML = "";
+  document.getElementById("ingestForm").reset();
+  document.getElementById("ingestStatus").textContent = "";
+  document.getElementById("rlsCards").innerHTML = "";
+  document.getElementById("rlsTablesBody").innerHTML = "";
+  document.getElementById("auditLogsContainer").textContent = "Requires admin role.";
+  document.getElementById("evalReportContainer").textContent = "Requires admin role.";
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "copilot"));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-copilot"));
+}
+
 async function signOut() {
   if (state.token) {
     await api("/api/v1/auth/logout", { method: "POST" }).catch(() => {});
   }
   state.token = null;
   state.identity = null;
+  resetWorkspaceDom();
   document.getElementById("appShell").classList.add("hidden");
   document.getElementById("identityBar").classList.add("hidden");
   document.getElementById("loginSection").classList.remove("hidden");
-  document.getElementById("loginPassword").value = "";
 }
 
 function renderChunks(chunks) {
@@ -348,23 +374,48 @@ document.getElementById("refreshEvalBtn").addEventListener("click", loadEvalRepo
 document.getElementById("ingestForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const statusEl = document.getElementById("ingestStatus");
-  statusEl.textContent = "Masking PII, chunking, embedding, and inserting with RLS...";
+  const fileInput = document.getElementById("docFile");
+  const selectedFile = fileInput && fileInput.files && fileInput.files[0];
+  const rawContent = document.getElementById("docContent").value;
+
+  if (!selectedFile && !rawContent.trim()) {
+    statusEl.textContent = "Failed: select a file (.md/.txt/.pdf/.docx) or enter Markdown content.";
+    return;
+  }
+
+  statusEl.textContent = "Extracting text, masking PII, chunking, embedding, and indexing with RLS...";
   try {
-    const res = await api("/api/v1/documents", {
-      method: "POST",
-      body: JSON.stringify({
-        external_id: document.getElementById("docExtId").value.trim(),
-        title: document.getElementById("docTitle").value.trim(),
-        service: document.getElementById("docService").value.trim(),
-        doc_type: document.getElementById("docType").value,
-        visibility_tier: document.getElementById("docTier").value,
-        raw_content: document.getElementById("docContent").value,
-      }),
-    });
+    let res;
+    if (selectedFile) {
+      const formData = new FormData();
+      formData.append("file", selectedFile);
+      formData.append("external_id", document.getElementById("docExtId").value.trim());
+      formData.append("title", document.getElementById("docTitle").value.trim());
+      formData.append("service", document.getElementById("docService").value.trim());
+      formData.append("doc_type", document.getElementById("docType").value);
+      formData.append("visibility_tier", document.getElementById("docTier").value);
+      const headers = state.token ? { Authorization: "Bearer " + state.token } : {};
+      const resp = await fetch("/api/v1/documents/upload", { method: "POST", headers, body: formData });
+      res = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(res.detail || "HTTP " + resp.status);
+    } else {
+      res = await api("/api/v1/documents", {
+        method: "POST",
+        body: JSON.stringify({
+          external_id: document.getElementById("docExtId").value.trim(),
+          title: document.getElementById("docTitle").value.trim(),
+          service: document.getElementById("docService").value.trim(),
+          doc_type: document.getElementById("docType").value,
+          visibility_tier: document.getElementById("docTier").value,
+          raw_content: rawContent,
+        }),
+      });
+    }
     const red = res.pii_redactions && Object.keys(res.pii_redactions).length
       ? ` | PII redacted: ${JSON.stringify(res.pii_redactions)}`
       : "";
     statusEl.textContent = `Status: ${res.status} (${res.chunk_count} chunks indexed${red})`;
+    if (fileInput) fileInput.value = "";
     await loadDocuments();
   } catch (err) {
     statusEl.textContent = "Failed: " + err.message;

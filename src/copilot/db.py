@@ -88,20 +88,33 @@ class DatabaseManager:
 
         self._run_migrations_and_roles()
 
+        pool_session_opts = (
+            "-c lock_timeout=5000 "
+            "-c statement_timeout=30000 "
+            "-c idle_in_transaction_session_timeout=15000"
+        )
         self._app_pool = ConnectionPool(
             conninfo=self.app_dsn,
             min_size=2,
             max_size=24,
             open=True,
+            timeout=15.0,
+            max_lifetime=1800.0,
+            max_idle=300.0,
+            reconnect_timeout=30.0,
             configure=_configure_pgvector,
-            kwargs={"row_factory": dict_row},
+            kwargs={"row_factory": dict_row, "options": pool_session_opts},
         )
         self._auth_pool = ConnectionPool(
             conninfo=self.auth_dsn,
             min_size=2,
             max_size=24,
             open=True,
-            kwargs={"row_factory": dict_row},
+            timeout=15.0,
+            max_lifetime=1800.0,
+            max_idle=300.0,
+            reconnect_timeout=30.0,
+            kwargs={"row_factory": dict_row, "options": pool_session_opts},
         )
         self._initialized = True
         logger.info(
@@ -144,18 +157,22 @@ class DatabaseManager:
         rls_sql = (SQL_DIR / "003_rls.sql").read_text(encoding="utf-8")
 
         with psycopg.connect(self.admin_dsn, autocommit=True) as conn:
-            conn.execute(init_sql)
-            conn.execute(mig_sql)
+            conn.execute("SELECT pg_advisory_lock(hashtextextended('copilot_schema_migration_v3', 0))")
+            try:
+                conn.execute(init_sql)
+                conn.execute(mig_sql)
 
-            self._ensure_role(conn, self.settings.app_db_user, self._effective_app_password)
-            self._ensure_role(conn, self.settings.auth_db_user, self._effective_auth_password)
+                self._ensure_role(conn, self.settings.app_db_user, self._effective_app_password)
+                self._ensure_role(conn, self.settings.auth_db_user, self._effective_auth_password)
 
-            conn.execute(rls_sql)
-            for version in ("001_init", "002_migrations", "003_rls"):
-                conn.execute(
-                    "INSERT INTO schema_migrations (version) VALUES (%s) ON CONFLICT (version) DO NOTHING",
-                    (version,),
-                )
+                conn.execute(rls_sql)
+                for version in ("001_init", "002_migrations", "003_rls"):
+                    conn.execute(
+                        "INSERT INTO schema_migrations (version) VALUES (%s) ON CONFLICT (version) DO NOTHING",
+                        (version,),
+                    )
+            finally:
+                conn.execute("SELECT pg_advisory_unlock(hashtextextended('copilot_schema_migration_v3', 0))")
 
     @contextmanager
     def admin_connection(self) -> Iterator[psycopg.Connection]:
@@ -167,13 +184,30 @@ class DatabaseManager:
             yield conn
 
     @contextmanager
+    def _borrow(self, pool: ConnectionPool) -> Iterator[psycopg.Connection]:
+        retrying = False
+        with pool.connection(timeout=15.0) as conn:
+            try:
+                ConnectionPool.check_connection(conn)
+            except psycopg.Error:
+                retrying = True
+            if not retrying:
+                with conn.transaction():
+                    yield conn
+                return
+        # Sweep all remaining dead sockets cleanly before acquiring replacement
+        pool.check()
+        with pool.connection(timeout=15.0) as fresh_conn, fresh_conn.transaction():
+            yield fresh_conn
+
+    @contextmanager
     def auth_connection(self) -> Iterator[psycopg.Connection]:
         """Yield a pooled non-superuser copilot_auth connection for login/session/rate-limit ops."""
         if not self._initialized or self._auth_pool is None:
             self.start()
         if self._auth_pool is None:
             raise RuntimeError("Auth connection pool is not initialized")
-        with self._auth_pool.connection() as conn, conn.transaction():
+        with self._borrow(self._auth_pool) as conn:
             yield conn
 
     @contextmanager
@@ -183,7 +217,7 @@ class DatabaseManager:
             self.start()
         if self._app_pool is None:
             raise RuntimeError("App connection pool is not initialized")
-        with self._app_pool.connection() as conn, conn.transaction():
+        with self._borrow(self._app_pool) as conn:
             yield conn
 
     @contextmanager
@@ -193,7 +227,7 @@ class DatabaseManager:
             self.start()
         if self._app_pool is None:
             raise RuntimeError("App connection pool is not initialized")
-        with self._app_pool.connection() as conn, conn.transaction():
+        with self._borrow(self._app_pool) as conn:
             conn.execute(
                 "SELECT set_config('app.current_tenant_id', %s, true), "
                 "set_config('app.current_user_id', %s, true), "

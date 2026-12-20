@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from copilot.config import Settings, get_settings, validate_security_settings
 from copilot.db import DatabaseManager
 from copilot.embeddings import create_embedder
+from copilot.extractors import DocumentExtractionError, extract_document_text
 from copilot.ingestion import DocumentConflictError, IngestionService, TenantQuotaExceededError
 from copilot.rag import CopilotRAGService
 from copilot.retrieval import HybridRetriever
@@ -56,16 +57,6 @@ from copilot.seed import seed_tenants_and_docs
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 REPORTS_DIR = Path(__file__).resolve().parents[2] / "evals" / "reports"
-
-_BINARY_MAGIC_PREFIXES = (
-    b"%PDF-",
-    b"\x89PNG\r\n\x1a\n",
-    b"PK\x03\x04",
-    b"\x1f\x8b",
-    b"\xff\xd8\xff",
-    b"\x7fELF",
-    b"MZ",
-)
 
 
 def _is_trusted_proxy_ip(ip_str: str, settings: Settings) -> bool:
@@ -107,6 +98,21 @@ def _client_ip(request: Request, settings: Settings) -> str:
         return str(ipaddress.ip_address(candidate))
     except ValueError:
         return peer_host
+
+
+def _is_https_request(request: Request, settings: Settings) -> bool:
+    if str(request.scope.get("scheme", "")).lower() == "https":
+        return True
+    if not settings.trust_proxy_headers:
+        return False
+    peer_host = request.client.host if request.client else "unknown"
+    if not _is_trusted_proxy_ip(peer_host, settings):
+        return False
+    xfp = request.headers.get("X-Forwarded-Proto", "")
+    if not xfp:
+        return False
+    hops = [part.strip().lower() for part in xfp.split(",") if part.strip()]
+    return bool(hops) and hops[-1] == "https"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -169,7 +175,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        if _is_https_request(request, resolved_settings):
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
             "script-src 'self'; "
@@ -605,18 +612,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
 
         raw_bytes = bytes(chunks_buf)
-        if b"\x00" in raw_bytes or any(raw_bytes.startswith(sig) for sig in _BINARY_MAGIC_PREFIXES):
-            raise HTTPException(
-                status_code=422,
-                detail="Binary files and NUL bytes are not supported; upload plain UTF-8 text or Markdown.",
-            )
         try:
-            raw_text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail="Uploaded file is not valid UTF-8 text.",
-            ) from exc
+            raw_text = extract_document_text(
+                raw_bytes,
+                filename=file.filename,
+                content_type=file.content_type,
+                max_pdf_pages=resolved_settings.max_pdf_pages,
+                max_extracted_bytes=resolved_settings.max_extracted_text_bytes,
+            )
+        except DocumentExtractionError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         try:
             req = DocumentIngestRequest(

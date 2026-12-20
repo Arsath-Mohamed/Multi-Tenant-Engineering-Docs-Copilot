@@ -161,8 +161,12 @@
                 </div>
               </div>
               <div>
-                <label for="docContent">Markdown Content</label>
-                <textarea id="docContent" rows="8" required placeholder="Paste runbook or ADR markdown (max 1 MiB, UTF-8 text)..."></textarea>
+                <label for="docFile">Upload File (.md, .txt, .pdf, .docx) &mdash; optional</label>
+                <input id="docFile" type="file" accept=".md,.txt,.markdown,.pdf,.docx" />
+              </div>
+              <div>
+                <label for="docContent">Markdown Content (used if no file selected)</label>
+                <textarea id="docContent" rows="8" placeholder="Paste runbook or ADR markdown (max 1 MiB, UTF-8 text)..."></textarea>
               </div>
               <button type="submit" class="primary">Mask PII, Chunk, Embed &amp; Index</button>
               <div id="ingestStatus" class="muted"></div>

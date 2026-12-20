@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import re
+import threading
 import time
 import uuid
 
@@ -146,6 +147,7 @@ class CopilotRAGService:
         self.retriever = retriever
         self.settings = settings
         self._gemini_client = gemini_client
+        self._gemini_lock = threading.Lock()
 
     def _find_grounded_doc_id(
         self,
@@ -324,14 +326,23 @@ class CopilotRAGService:
         )
         return header + "\n" + "\n".join(bullets)
 
+    def _get_gemini_client(self):
+        """Lazily initialize and reuse one Gemini client across requests."""
+        if self._gemini_client is not None:
+            return self._gemini_client
+        with self._gemini_lock:
+            if self._gemini_client is None:
+                from google import genai
+
+                self._gemini_client = genai.Client(
+                    api_key=self.settings.gemini_api_key,
+                    http_options={"timeout": 25_000},
+                )
+            return self._gemini_client
+
     def _synthesize_gemini(self, question: str, chunks: list[RetrievedChunk]) -> tuple[str, str]:
         """Generate a grounded answer using Gemini Interactions API with timeout & logging."""
-        from google import genai
-
-        client = self._gemini_client or genai.Client(
-            api_key=self.settings.gemini_api_key,
-            http_options={"timeout": 25_000},
-        )
+        client = self._get_gemini_client()
         context_blocks = []
         for idx, chunk in enumerate(chunks, start=1):
             context_blocks.append(
@@ -354,15 +365,18 @@ class CopilotRAGService:
             f"Retrieved Engineering Context:\n{context_text}\n\n"
             "Provide a concise, actionable engineering answer with inline [Sk] citations."
         )
+        gen_cfg: dict[str, object] = {
+            "temperature": 0.1,
+            "max_output_tokens": 2048,
+        }
+        if "gemini-4" in self.settings.gemini_model.lower():
+            gen_cfg["thinking_level"] = "low"
+
         interaction = client.interactions.create(
             model=self.settings.gemini_model,
             input=prompt,
             system_instruction=system_instruction,
-            generation_config={
-                "temperature": 0.1,
-                "max_output_tokens": 2048,
-                "thinking_level": "low",
-            },
+            generation_config=gen_cfg,
             store=False,
         )
         text = (interaction.output_text or "").strip()

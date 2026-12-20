@@ -308,6 +308,7 @@ class PostgresLoginRateLimiter:
                 """,
                 (trust_key, now, now),
             )
+            self._prune_bounded(conn, now)
 
     def reset_all(self) -> None:
         """Clear all rate-limit rows (used by test fixtures)."""

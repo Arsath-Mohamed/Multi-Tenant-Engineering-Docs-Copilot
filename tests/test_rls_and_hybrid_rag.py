@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import io
 import os
 import secrets
 import shutil
 import statistics
 import time
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import docx
 import psycopg
+import pypdf
 import pytest
 from fastapi.testclient import TestClient
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from copilot.app import create_app
 from copilot.config import Settings
@@ -231,6 +236,7 @@ def test_security_headers_minimal_health_and_disabled_docs(client_and_db) -> Non
     assert health.headers["x-frame-options"] == "DENY"
     assert health.headers["x-content-type-options"] == "nosniff"
     assert "strict-origin" in health.headers["referrer-policy"]
+    assert "strict-transport-security" not in health.headers
 
     # Swagger/OpenAPI hidden by default
     assert client.get("/docs").status_code == 404
@@ -968,3 +974,142 @@ def test_v1_to_v3_schema_migration_preserves_legacy_rows() -> None:
                 admin_conn.execute(f"DROP DATABASE IF EXISTS {mig_db_name} WITH (FORCE)")
         if mig_pg_dir.exists():
             shutil.rmtree(mig_pg_dir, ignore_errors=True)
+
+
+def test_pdf_and_docx_end_to_end_upload_masking_and_rag(client_and_db) -> None:
+    client, _ = client_and_db
+    adm_hdrs = _login(client, "acme-payments", "maya.patel@acme.dev")
+
+    # Build valid multi-page PDF with PII (+91 phone) & specific technical token
+    writer = pypdf.PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    font_ref = writer._add_object(font)
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})}
+    )
+    stream = DecodedStreamObject()
+    stream.set_data(
+        b"BT /F1 12 Tf 72 720 Td (Error ERR_PDF_XREF_71 requires failover. Contact +91 98765 43210.) Tj ET"
+    )
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    pdf_buf = io.BytesIO()
+    writer.write(pdf_buf)
+
+    r_pdf_ok = client.post(
+        "/api/v1/documents/upload",
+        headers=adm_hdrs,
+        data={
+            "external_id": "level2-pdf-runbook",
+            "title": "PDF Failover Handbook",
+            "service": "settlement",
+            "doc_type": "runbook",
+            "visibility_tier": "internal",
+        },
+        files={"file": ("handbook.pdf", pdf_buf.getvalue(), "application/pdf")},
+    )
+    assert r_pdf_ok.status_code == 201
+    assert r_pdf_ok.json()["pii_redactions"].get("phone", 0) >= 1
+
+    # Build valid .docx with heading + table + PAN PII
+    doc_buf = io.BytesIO()
+    word_doc = docx.Document()
+    word_doc.add_heading("Word Protocol Runbook", level=1)
+    word_doc.add_paragraph("Error ERR_DOCX_QUORUM_88 switches cluster mode. PAN ABCDE1234F.")
+    tbl = word_doc.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "Setting"
+    tbl.cell(0, 1).text = "Value"
+    tbl.cell(1, 0).text = "sync_quorum_policy"
+    tbl.cell(1, 1).text = "two_phase_strict"
+    word_doc.save(doc_buf)
+
+    r_docx_ok = client.post(
+        "/api/v1/documents/upload",
+        headers=adm_hdrs,
+        data={
+            "external_id": "level2-docx-runbook",
+            "title": "DOCX Quorum Runbook",
+            "service": "settlement",
+            "doc_type": "runbook",
+            "visibility_tier": "internal",
+        },
+        files={
+            "file": (
+                "quorum.docx",
+                doc_buf.getvalue(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert r_docx_ok.status_code == 201
+    assert r_docx_ok.json()["pii_redactions"].get("pan", 0) >= 1
+
+    # Both PDF & DOCX answers must cite [S1] and hide raw PII
+    pdf_ans = client.post(
+        "/api/v1/ask",
+        headers=adm_hdrs,
+        json={"question": "What does ERR_PDF_XREF_71 require?", "mode": "hybrid"},
+    ).json()
+    assert pdf_ans["abstained"] is False
+    assert pdf_ans["citations_valid"] is True
+    assert "98765 43210" not in pdf_ans["answer"]
+
+    docx_ans = client.post(
+        "/api/v1/ask",
+        headers=adm_hdrs,
+        json={"question": "What is sync_quorum_policy in ERR_DOCX_QUORUM_88?", "mode": "hybrid"},
+    ).json()
+    assert docx_ans["abstained"] is False
+    assert docx_ans["citations_valid"] is True
+    assert "two_phase_strict" in docx_ans["answer"]
+    assert "ABCDE1234F" not in docx_ans["answer"]
+
+    # Corrupt .docx, XML DTD bomb, and legacy .doc return 422
+    xxe_buf = io.BytesIO()
+    with zipfile.ZipFile(xxe_buf, "w") as zf:
+        zf.writestr("word/document.xml", b"<!DOCTYPE x [<!ENTITY a 'b'>]><w:document/>")
+    for fname, blob in [
+        ("corrupt.docx", b"PK\x03\x04invalidzip"),
+        ("bomb.docx", xxe_buf.getvalue()),
+        ("legacy.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1binarydoc"),
+    ]:
+        bad_resp = client.post(
+            "/api/v1/documents/upload",
+            headers=adm_hdrs,
+            data={"external_id": f"invalid-{fname}", "title": "Invalid Office File"},
+            files={"file": (fname, blob, "application/octet-stream")},
+        )
+        assert bad_resp.status_code == 422
+
+    # Clean up uploaded Level 2 docs
+    assert client.delete(f"/api/v1/documents/{r_pdf_ok.json()['document_id']}", headers=adm_hdrs).status_code == 200
+    assert client.delete(f"/api/v1/documents/{r_docx_ok.json()['document_id']}", headers=adm_hdrs).status_code == 200
+
+
+def test_concurrent_multi_instance_migrations_and_pool_recovery(client_and_db) -> None:
+    _, db = client_and_db
+
+    # 1. Four worker threads concurrently executing DDL migrations must succeed via pg_advisory_lock
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [pool.submit(db._run_migrations_and_roles) for _ in range(4)]
+        for fut in futs:
+            fut.result(timeout=20)
+
+    # 2. Simulate killed idle/checked-out backend socket -> ConnectionPool.check_connection heals cleanly
+    with db.admin_connection() as admin_conn:
+        pids = admin_conn.execute(
+            "SELECT pid FROM pg_stat_activity WHERE usename = %s AND pid <> pg_backend_pid()",
+            (db.settings.app_db_user,),
+        ).fetchall()
+        for row in pids:
+            admin_conn.execute("SELECT pg_terminate_backend(%s)", (row["pid"],))
+
+    with db.raw_app_connection() as app_conn:
+        val = app_conn.execute("SELECT 1 AS ok").fetchone()["ok"]
+    assert val == 1

@@ -3,24 +3,30 @@
 from __future__ import annotations
 
 import base64
+import io
 import logging
 import math
 import statistics
 import time
 import types
 import uuid
+import zipfile
 from unittest.mock import MagicMock
 
+import docx
+import pypdf
 import pytest
 from fastapi import HTTPException
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from starlette.requests import Request
 
 from copilot.__main__ import main as cli_main
-from copilot.app import _client_ip
+from copilot.app import _client_ip, _is_https_request
 from copilot.chunking import chunk_engineering_document, content_sha256
 from copilot.config import Settings, embedding_model_signature, validate_security_settings
 from copilot.db import DatabaseManager
 from copilot.embeddings import GeminiEmbedder, LocalTechnicalEmbedder
+from copilot.extractors import DocumentExtractionError, extract_document_text
 from copilot.pii import mask_pii
 from copilot.rag import CopilotRAGService, verify_citations
 from copilot.retrieval import extract_exact_identifiers
@@ -422,3 +428,136 @@ def test_trusted_proxy_rightmost_xff_and_untrusted_peer_isolation() -> None:
 
     # Invalid XFF address falls back safely to direct peer
     assert _client_ip(_req("10.1.2.3", "not-an-ip"), proxy_cfg) == "10.1.2.3"
+
+
+def _make_sample_pdf(lines: list[str]) -> bytes:
+    writer = pypdf.PdfWriter()
+    for text in lines:
+        page = writer.add_blank_page(width=612, height=792)
+        font = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+        font_ref = writer._add_object(font)
+        page[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})}
+        )
+        stream = DecodedStreamObject()
+        escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        stream.set_data(f"BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET".encode("latin-1"))
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_level2_pdf_and_docx_extractors_and_bomb_guards() -> None:
+    pdf_bytes = _make_sample_pdf(["PgBouncer pool saturation recovery steps."])
+    extracted_pdf = extract_document_text(pdf_bytes, "recovery.pdf", "application/pdf")
+    assert "## Page 1" in extracted_pdf
+    assert "PgBouncer pool saturation recovery steps." in extracted_pdf
+
+    doc_buf = io.BytesIO()
+    doc = docx.Document()
+    doc.add_heading("Settlement Architecture", level=1)
+    doc.add_paragraph("Always set idempotency_ttl_hours = 24.")
+    table = doc.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "Setting"
+    table.cell(0, 1).text = "Value"
+    table.cell(1, 0).text = "quorum"
+    table.cell(1, 1).text = "strict"
+    doc.save(doc_buf)
+    extracted_docx = extract_document_text(doc_buf.getvalue(), "arch.docx")
+    assert "# Settlement Architecture" in extracted_docx
+    assert "idempotency_ttl_hours = 24" in extracted_docx
+    assert "quorum | strict" in extracted_docx
+
+    # Corrupt PDF -> DocumentExtractionError (422 at API boundary)
+    with pytest.raises(DocumentExtractionError):
+        extract_document_text(b"%PDF-1.7\x00\xff\xfe", "broken.pdf", "application/pdf")
+
+    # Legacy binary .doc rejected
+    with pytest.raises(DocumentExtractionError):
+        extract_document_text(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1legacy", "old.doc")
+
+    # Raw ZIP disguised as .docx rejected
+    plain_zip = io.BytesIO()
+    with zipfile.ZipFile(plain_zip, "w") as zf:
+        zf.writestr("notes.txt", "not a word doc")
+    with pytest.raises(DocumentExtractionError):
+        extract_document_text(plain_zip.getvalue(), "fake.docx")
+
+    # XML DTD/ENTITY bomb inside .docx rejected
+    xxe_docx = io.BytesIO()
+    with zipfile.ZipFile(xxe_docx, "w") as zf:
+        zf.writestr("word/document.xml", b"<!DOCTYPE foo [<!ENTITY xxe 'boom'>]><w:document/>")
+    with pytest.raises(DocumentExtractionError):
+        extract_document_text(xxe_docx.getvalue(), "xxe.docx")
+
+
+def test_multiworker_validation_hsts_and_cli_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Multi-worker requires external DATABASE_URL and shared DB role passwords
+    with pytest.raises(RuntimeError):
+        validate_security_settings(
+            Settings(_env_file=None, auth_secret="strong-multiworker-secret-" + "a" * 16),
+            workers=2,
+        )
+    with pytest.raises(RuntimeError):
+        validate_security_settings(
+            Settings(
+                _env_file=None,
+                auth_secret="strong-multiworker-secret-" + "a" * 16,
+                database_url="postgresql://postgres:pw@localhost:5432/copilot",
+            ),
+            workers=2,
+        )
+    validate_security_settings(
+        Settings(
+            _env_file=None,
+            auth_secret="strong-multiworker-secret-" + "a" * 16,
+            database_url="postgresql://postgres:pw@localhost:5432/copilot",
+            app_db_password="app-pw-strong",
+            auth_db_password="auth-pw-strong",
+        ),
+        workers=2,
+    )
+
+    # HTTPS & trusted X-Forwarded-Proto detection for HSTS
+    proxy_cfg = Settings(
+        _env_file=None,
+        trust_proxy_headers=True,
+        trusted_proxy_cidrs="10.0.0.0/8",
+    )
+    assert _is_https_request(Request({"type": "http", "scheme": "https", "headers": [], "client": ("203.0.113.5", 1234)}), proxy_cfg) is True
+    assert _is_https_request(
+        Request({"type": "http", "scheme": "http", "headers": [(b"x-forwarded-proto", b"https")], "client": ("10.0.0.2", 1234)}),
+        proxy_cfg,
+    ) is True
+    assert _is_https_request(
+        Request({"type": "http", "scheme": "http", "headers": [(b"x-forwarded-proto", b"https")], "client": ("198.51.100.1", 1234)}),
+        proxy_cfg,
+    ) is False
+
+    # CLI flags pass --workers and --proxy-headers cleanly
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        "copilot.__main__.get_settings",
+        lambda: Settings(
+            _env_file=None,
+            auth_secret="cli-multiworker-secret-" + "z" * 16,
+            database_url="postgresql://postgres:pw@localhost:5432/copilot",
+            app_db_password="app-pw-strong",
+            auth_db_password="auth-pw-strong",
+        ),
+    )
+    monkeypatch.setattr(
+        "uvicorn.run",
+        lambda app_path, **kwargs: captured.update({"app_path": app_path, **kwargs}),
+    )
+    monkeypatch.setattr("sys.argv", ["copilot", "--workers", "2"])
+    cli_main()
+    assert captured["workers"] == 2
+    assert captured["proxy_headers"] is False
