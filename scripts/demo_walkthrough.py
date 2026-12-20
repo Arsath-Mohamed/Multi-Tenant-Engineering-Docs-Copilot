@@ -39,7 +39,7 @@ def run_demo() -> None:
                 passwords_by_email=pw_map,
             )
 
-            _section("1. Health & PostgreSQL Forced RLS Verification")
+            _section("1. Minimal Health Endpoint")
             health = client.get("/health").json()
             print(json.dumps(health, indent=2))
 
@@ -82,6 +82,9 @@ def run_demo() -> None:
             maya_hdrs = {"Authorization": f"Bearer {maya_tok}"}
             sam_hdrs = {"Authorization": f"Bearer {sam_tok}"}
             elena_hdrs = {"Authorization": f"Bearer {elena_tok}"}
+
+            rls_status = client.get("/api/v1/security/rls-status", headers=maya_hdrs).json()
+            print("Admin RLS Verification:", json.dumps(rls_status, indent=2))
 
             _section("3. Restricted Chat History Isolation (Viewer Blocked from Admin Session)")
             adm_ans = client.post(

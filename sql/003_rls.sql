@@ -1,5 +1,5 @@
--- 002_rls.sql: Fail-closed PostgreSQL Row-Level Security policies & immutable audit log controls.
--- Assumes non-superuser role `copilot_app` exists.
+-- 003_rls.sql: Least-privilege roles, SECURITY DEFINER auth helpers, forced RLS, and immutable audit logs.
+-- Assumes non-superuser roles `copilot_app` and `copilot_auth` exist.
 
 CREATE OR REPLACE FUNCTION app_current_tenant_id() RETURNS UUID
 LANGUAGE sql STABLE AS $$
@@ -26,7 +26,127 @@ LANGUAGE sql STABLE AS $$
     END;
 $$;
 
--- Least-privilege DML grants for the non-superuser application role
+-- Narrow SECURITY DEFINER functions for copilot_auth so runtime auth/provisioning never uses superuser
+CREATE OR REPLACE FUNCTION auth_lookup_login(p_tenant_slug TEXT, p_email TEXT)
+RETURNS TABLE (
+    user_id UUID,
+    email TEXT,
+    display_name TEXT,
+    role TEXT,
+    password_hash TEXT,
+    is_active BOOLEAN,
+    token_version INTEGER,
+    tenant_id UUID,
+    tenant_slug TEXT,
+    tenant_name TEXT
+)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT u.id, u.email, u.display_name, u.role, u.password_hash,
+           u.is_active, u.token_version, t.id, t.slug, t.name
+    FROM users u
+    JOIN tenants t ON t.id = u.tenant_id
+    WHERE t.slug = p_tenant_slug AND lower(u.email) = lower(p_email)
+    LIMIT 1;
+$$;
+
+CREATE OR REPLACE FUNCTION auth_verify_session_user(
+    p_tenant_id UUID,
+    p_user_id UUID,
+    p_jti UUID
+)
+RETURNS TABLE (
+    role TEXT,
+    is_active BOOLEAN,
+    token_version INTEGER,
+    is_revoked BOOLEAN,
+    email TEXT,
+    display_name TEXT,
+    tenant_slug TEXT
+)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT u.role,
+           u.is_active,
+           u.token_version,
+           EXISTS(SELECT 1 FROM revoked_tokens rt WHERE rt.jti = p_jti) AS is_revoked,
+           u.email,
+           u.display_name,
+           t.slug
+    FROM users u
+    JOIN tenants t ON t.id = u.tenant_id
+    WHERE u.id = p_user_id AND u.tenant_id = p_tenant_id
+    LIMIT 1;
+$$;
+
+CREATE OR REPLACE FUNCTION auth_change_password(
+    p_tenant_id UUID,
+    p_user_id UUID,
+    p_new_hash TEXT
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_new_ver INTEGER;
+BEGIN
+    UPDATE users
+    SET password_hash = p_new_hash,
+        token_version = token_version + 1
+    WHERE id = p_user_id
+      AND tenant_id = p_tenant_id
+      AND is_active = true
+    RETURNING token_version INTO v_new_ver;
+    RETURN v_new_ver;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION auth_revoke_token(p_jti UUID, p_expires_at TIMESTAMPTZ)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    INSERT INTO revoked_tokens (jti, expires_at)
+    VALUES (p_jti, p_expires_at)
+    ON CONFLICT (jti) DO NOTHING;
+
+    DELETE FROM revoked_tokens WHERE expires_at < now();
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION provision_tenant_with_admin(
+    p_tenant_id UUID,
+    p_slug TEXT,
+    p_name TEXT,
+    p_plan TEXT,
+    p_user_id UUID,
+    p_email TEXT,
+    p_display_name TEXT,
+    p_password_hash TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    INSERT INTO tenants (id, slug, name, plan)
+    VALUES (p_tenant_id, p_slug, p_name, p_plan);
+
+    INSERT INTO users (id, tenant_id, email, display_name, role, password_hash, is_active, token_version)
+    VALUES (p_user_id, p_tenant_id, p_email, p_display_name, 'admin', p_password_hash, true, 1);
+END;
+$$;
+
+-- Least-privilege DML grants for copilot_app (tenant-scoped RLS data role)
 GRANT USAGE ON SCHEMA public TO copilot_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     tenants,
@@ -39,8 +159,40 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
 TO copilot_app;
 
 -- Append-only privileges on audit_logs (never allow UPDATE, DELETE, or TRUNCATE)
-REVOKE ALL ON audit_logs FROM PUBLIC, copilot_app;
+REVOKE ALL ON audit_logs FROM PUBLIC, copilot_app, copilot_auth;
 GRANT SELECT, INSERT ON audit_logs TO copilot_app;
+
+-- Strictly isolated privileges for copilot_auth (no direct access to tenant documents/chat/audit tables)
+REVOKE ALL ON
+    tenants,
+    users,
+    documents,
+    document_chunks,
+    chat_sessions,
+    chat_messages,
+    audit_logs,
+    eval_runs,
+    schema_migrations
+FROM PUBLIC, copilot_auth;
+
+GRANT USAGE ON SCHEMA public TO copilot_auth;
+GRANT SELECT, INSERT, UPDATE, DELETE ON login_attempts, revoked_tokens TO copilot_auth;
+
+REVOKE ALL ON FUNCTION
+    auth_lookup_login(TEXT, TEXT),
+    auth_verify_session_user(UUID, UUID, UUID),
+    auth_change_password(UUID, UUID, TEXT),
+    auth_revoke_token(UUID, TIMESTAMPTZ),
+    provision_tenant_with_admin(UUID, TEXT, TEXT, TEXT, UUID, TEXT, TEXT, TEXT)
+FROM PUBLIC, copilot_app;
+
+GRANT EXECUTE ON FUNCTION
+    auth_lookup_login(TEXT, TEXT),
+    auth_verify_session_user(UUID, UUID, UUID),
+    auth_change_password(UUID, UUID, TEXT),
+    auth_revoke_token(UUID, TIMESTAMPTZ),
+    provision_tenant_with_admin(UUID, TEXT, TEXT, TEXT, UUID, TEXT, TEXT, TEXT)
+TO copilot_auth;
 
 -- Enable AND Force RLS on every tenant-scoped table
 ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
@@ -87,12 +239,10 @@ DROP POLICY IF EXISTS audit_logs_isolation_select ON audit_logs;
 DROP POLICY IF EXISTS audit_logs_isolation_insert ON audit_logs;
 DROP POLICY IF EXISTS eval_runs_isolation_all ON eval_runs;
 
--- Tenants: tenant can only inspect its own tenant record
 CREATE POLICY tenants_isolation_select ON tenants
     FOR SELECT
     USING (id = app_current_tenant_id());
 
--- Users: self-read or tenant-admin read/write only
 CREATE POLICY users_isolation_select ON users
     FOR SELECT
     USING (
@@ -111,7 +261,6 @@ CREATE POLICY users_isolation_admin_write ON users
         AND app_current_user_role() = 'admin'
     );
 
--- Documents: tenant isolation + RBAC visibility tier enforcement
 CREATE POLICY documents_isolation_select ON documents
     FOR SELECT
     USING (
@@ -146,7 +295,6 @@ CREATE POLICY documents_isolation_delete ON documents
         AND app_current_user_role() = 'admin'
     );
 
--- Document Chunks: tenant isolation + RBAC visibility tier enforcement
 CREATE POLICY chunks_isolation_select ON document_chunks
     FOR SELECT
     USING (
@@ -182,7 +330,6 @@ CREATE POLICY chunks_isolation_delete ON document_chunks
         AND app_can_read_tier(visibility_tier)
     );
 
--- Chat Sessions & Messages: strictly isolated per tenant, per user, AND per visibility tier
 CREATE POLICY chat_sessions_isolation_all ON chat_sessions
     FOR ALL
     USING (
@@ -209,7 +356,6 @@ CREATE POLICY chat_messages_isolation_all ON chat_messages
         AND app_can_read_tier(max_visibility_tier)
     );
 
--- Audit Logs: strictly append-only (SELECT for admins, INSERT for tenant, NO UPDATE/DELETE)
 CREATE POLICY audit_logs_isolation_select ON audit_logs
     FOR SELECT
     USING (
@@ -223,7 +369,6 @@ CREATE POLICY audit_logs_isolation_insert ON audit_logs
         tenant_id = app_current_tenant_id()
     );
 
--- Trigger enforcing append-only immutability on audit_logs even against privileged mutations
 CREATE OR REPLACE FUNCTION prevent_audit_log_mutation() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -238,7 +383,6 @@ CREATE TRIGGER trg_audit_logs_immutable
     FOR EACH ROW
     EXECUTE FUNCTION prevent_audit_log_mutation();
 
--- Eval Runs: strictly isolated per tenant
 CREATE POLICY eval_runs_isolation_all ON eval_runs
     FOR ALL
     USING (tenant_id = app_current_tenant_id())

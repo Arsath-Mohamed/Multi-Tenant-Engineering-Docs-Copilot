@@ -4,231 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Multi-Tenant Engineering Docs Copilot</title>
-  <style>
-    :root {
-      --bg: #0b0f17;
-      --panel: #111827;
-      --panel-2: #172033;
-      --border: #25324a;
-      --text: #e5edf7;
-      --muted: #93a4be;
-      --accent: #38bdf8;
-      --accent-2: #818cf8;
-      --green: #34d399;
-      --amber: #fbbf24;
-      --red: #f87171;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: var(--sans);
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.5;
-    }
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 14px 24px;
-      background: #0d131f;
-      border-bottom: 1px solid var(--border);
-      position: sticky;
-      top: 0;
-      z-index: 20;
-    }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand-dot {
-      width: 12px; height: 12px; border-radius: 50%;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      box-shadow: 0 0 12px rgba(56, 189, 248, 0.7);
-    }
-    .brand h1 { font-size: 16px; margin: 0; font-weight: 600; }
-    .brand small { display: block; font-size: 12px; color: var(--muted); }
-    .identity-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-    select, input, textarea, button {
-      font-family: inherit;
-      font-size: 13px;
-      color: var(--text);
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 7px 11px;
-    }
-    select:focus, input:focus, textarea:focus {
-      outline: none;
-      border-color: var(--accent);
-    }
-    button {
-      cursor: pointer;
-      font-weight: 500;
-      transition: background 0.15s, border-color 0.15s;
-    }
-    button.primary {
-      background: linear-gradient(135deg, #0284c7, #4f46e5);
-      border-color: transparent;
-      color: #fff;
-    }
-    button.primary:hover { filter: brightness(1.08); }
-    button.ghost:hover { border-color: var(--accent); }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      font-size: 11px;
-      font-family: var(--mono);
-      padding: 3px 8px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: rgba(255,255,255,0.03);
-    }
-    .badge.green { color: var(--green); border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.08); }
-    .badge.amber { color: var(--amber); border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.08); }
-    .badge.red { color: var(--red); border-color: rgba(248, 113, 113, 0.35); background: rgba(248, 113, 113, 0.08); }
-    .badge.blue { color: var(--accent); border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.08); }
-
-    nav.tabs {
-      display: flex;
-      gap: 8px;
-      padding: 12px 24px 0;
-      border-bottom: 1px solid var(--border);
-      background: #0d131f;
-    }
-    .tab-btn {
-      background: transparent;
-      border: none;
-      border-bottom: 2px solid transparent;
-      border-radius: 0;
-      padding: 10px 14px;
-      color: var(--muted);
-      font-weight: 600;
-    }
-    .tab-btn.active {
-      color: var(--accent);
-      border-bottom-color: var(--accent);
-    }
-    main {
-      max-width: 1400px;
-      margin: 0 auto;
-      padding: 20px 24px 40px;
-    }
-    .tab-panel { display: none; }
-    .tab-panel.active { display: block; }
-    .hidden { display: none !important; }
-
-    .login-wrap {
-      max-width: 440px;
-      margin: 48px auto;
-    }
-    .grid-2 {
-      display: grid;
-      grid-template-columns: 1.25fr 1fr;
-      gap: 18px;
-      align-items: start;
-    }
-    .grid-cards {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 12px;
-      margin-bottom: 18px;
-    }
-    @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
-
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px;
-    }
-    .card h2, .card h3 {
-      margin: 0 0 10px;
-      font-size: 14px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .stat-val { font-size: 22px; font-weight: 700; font-family: var(--mono); margin-top: 4px; }
-    .stat-lbl { font-size: 12px; color: var(--muted); }
-
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-    .chip {
-      font-size: 12px;
-      padding: 5px 10px;
-      border-radius: 999px;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      cursor: pointer;
-      color: var(--muted);
-    }
-    .chip:hover { color: var(--text); border-color: var(--accent); }
-
-    .controls-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 10px;
-    }
-    .ask-row { display: flex; gap: 8px; }
-    .ask-row input { flex: 1; padding: 10px 12px; font-size: 14px; }
-
-    .answer-box {
-      margin-top: 14px;
-      padding: 14px;
-      border-radius: 10px;
-      background: #0c121d;
-      border: 1px solid var(--border);
-      white-space: pre-wrap;
-      font-size: 13.5px;
-    }
-    .answer-box.abstained { border-color: rgba(251, 191, 36, 0.5); background: rgba(251, 191, 36, 0.05); }
-    .chunk-card {
-      padding: 12px;
-      border-radius: 10px;
-      background: #0c121d;
-      border: 1px solid var(--border);
-      margin-bottom: 10px;
-    }
-    .chunk-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      align-items: center;
-      margin-bottom: 6px;
-      font-size: 12px;
-    }
-    .chunk-text {
-      font-size: 12.5px;
-      color: #cbd5e1;
-      white-space: pre-wrap;
-      max-height: 150px;
-      overflow-y: auto;
-      font-family: var(--mono);
-      background: rgba(255,255,255,0.02);
-      padding: 8px;
-      border-radius: 6px;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 12.5px;
-    }
-    th, td {
-      text-align: left;
-      padding: 8px 10px;
-      border-bottom: 1px solid var(--border);
-    }
-    th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; }
-    .form-grid { display: grid; gap: 10px; }
-    .form-grid label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
-    .form-grid input, .form-grid select, .form-grid textarea { width: 100%; }
-    .muted { color: var(--muted); font-size: 12px; }
-  </style>
+  <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header>
@@ -236,13 +12,13 @@
       <div class="brand-dot"></div>
       <div>
         <h1>Multi-Tenant Engineering Docs Copilot</h1>
-        <small>PostgreSQL Forced RLS · pgvector + FTS Hybrid RRF · PII Redaction · Immutable Audit Log</small>
+        <small>PostgreSQL Forced RLS · pgvector + FTS Hybrid RRF · PII Masking · Immutable Audit Log</small>
       </div>
     </div>
     <div id="identityBar" class="identity-bar hidden">
       <span id="identityLabel" class="muted"></span>
       <span id="roleBadge" class="badge blue">role: -</span>
-      <span class="badge green">RLS + PII Masking Active</span>
+      <span class="badge green">RLS Active</span>
       <button id="logoutBtn" class="ghost">Sign Out</button>
     </div>
   </header>
@@ -250,7 +26,7 @@
   <main id="loginSection" class="login-wrap">
     <div class="card">
       <h2><span>Sign In to Tenant Workspace</span><span class="badge blue">Password Required</span></h2>
-      <p class="muted" style="margin-top:0;">
+      <p class="muted">
         Authentication requires valid tenant credentials. Unauthenticated user enumeration and passwordless switching are disabled.
       </p>
       <form id="loginForm" class="form-grid">
@@ -267,7 +43,7 @@
           <input id="loginPassword" type="password" required minlength="8" placeholder="Enter your password" />
         </div>
         <button type="submit" class="primary">Sign In</button>
-        <div id="loginError" class="muted" style="color: var(--red);"></div>
+        <div id="loginError" class="muted error-text"></div>
       </form>
     </div>
   </main>
@@ -294,7 +70,7 @@
                 <option value="vector">Vector Only (pgvector)</option>
                 <option value="lexical">Lexical Only (tsvector + exact code)</option>
               </select>
-              <input id="serviceFilter" placeholder="Filter service (optional)" style="width: 170px;" />
+              <input id="serviceFilter" placeholder="Filter service (optional)" class="w-170" />
               <select id="docTypeFilter">
                 <option value="">All doc types</option>
                 <option value="adr">ADR</option>
@@ -345,11 +121,11 @@
               </thead>
               <tbody id="docsTableBody"></tbody>
             </table>
-            <div id="docChunksPreview" style="margin-top: 14px;"></div>
+            <div id="docChunksPreview" class="mt-14"></div>
           </div>
 
           <div class="card">
-            <h2><span>Ingest Engineering Document (Auto PII Redaction)</span></h2>
+            <h2><span>Ingest Engineering Document (Masking Common PII)</span></h2>
             <form id="ingestForm" class="form-grid">
               <div>
                 <label for="docExtId">External ID</label>
@@ -359,7 +135,7 @@
                 <label for="docTitle">Title</label>
                 <input id="docTitle" required placeholder="e.g. Runbook: Redis Cluster Failover" />
               </div>
-              <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
+              <div class="grid-3">
                 <div>
                   <label for="docService">Service</label>
                   <input id="docService" value="platform" required />
@@ -386,7 +162,7 @@
               </div>
               <div>
                 <label for="docContent">Markdown Content</label>
-                <textarea id="docContent" rows="8" required placeholder="# Section&#10;Phone numbers (+91), PANs, Aadhaar, emails, cards, and tokens are automatically masked."></textarea>
+                <textarea id="docContent" rows="8" required placeholder="Paste runbook or ADR markdown (max 1 MiB, UTF-8 text)..."></textarea>
               </div>
               <button type="submit" class="primary">Mask PII, Chunk, Embed &amp; Index</button>
               <div id="ingestStatus" class="muted"></div>
@@ -409,381 +185,21 @@
               </thead>
               <tbody id="rlsTablesBody"></tbody>
             </table>
-            <h3 style="margin-top: 18px;">Append-Only Tenant Audit Logs (Admin)</h3>
+            <h3 class="mt-18">Append-Only Tenant Audit Logs (Admin)</h3>
             <div id="auditLogsContainer" class="muted">Requires admin role.</div>
           </div>
 
           <div class="card">
             <h2>
-              <span>RAG Evaluation Suite Benchmark</span>
+              <span>RAG &amp; Security Evaluation Report</span>
               <button id="refreshEvalBtn" class="ghost">Reload Report</button>
             </h2>
-            <div id="evalReportContainer" class="muted">Loading evaluation report...</div>
+            <div id="evalReportContainer" class="muted">Requires admin role.</div>
           </div>
         </div>
       </section>
     </main>
   </div>
-
-  <script>
-    const state = {
-      token: null,
-      identity: null,
-    };
-
-    const PROMPT_CHIPS = [
-      { label: "Idempotency Error Code", q: "What triggers ERR_IDEMPOTENCY_CONFLICT and what HTTP status does it return?" },
-      { label: "PgBouncer Pool Exhaustion", q: "Why did PgBouncer cause ERR_PGBOUNCER_WAIT_TIMEOUT during batch reconciliation?" },
-      { label: "etcd Quorum Recovery", q: "How do we recover Kubernetes etcd quorum loss and ERR_ETCD_MVCC_SPACE_EXCEEDED?" },
-      { label: "Restricted Vault Ceremony", q: "What quorum and break-glass token are required for the PCI HSM root key rotation ceremony?" },
-    ];
-
-    function el(tag, attrs = {}, children = []) {
-      const node = document.createElement(tag);
-      for (const [k, v] of Object.entries(attrs)) {
-        if (k === "class") node.className = v;
-        else if (k === "text") node.textContent = v;
-        else node.setAttribute(k, v);
-      }
-      for (const ch of children) {
-        if (typeof ch === "string") node.appendChild(document.createTextNode(ch));
-        else if (ch) node.appendChild(ch);
-      }
-      return node;
-    }
-
-    async function api(path, options = {}) {
-      const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
-      if (state.token) headers["Authorization"] = "Bearer " + state.token;
-      const resp = await fetch(path, Object.assign({}, options, { headers }));
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data.detail || "HTTP " + resp.status);
-      return data;
-    }
-
-    function showWorkspace(identity) {
-      state.identity = identity;
-      document.getElementById("loginSection").classList.add("hidden");
-      document.getElementById("appShell").classList.remove("hidden");
-      document.getElementById("identityBar").classList.remove("hidden");
-      document.getElementById("identityLabel").textContent = `${identity.display_name} (${identity.email})`;
-      const roleBadge = document.getElementById("roleBadge");
-      roleBadge.textContent = `${identity.tenant_slug} · ${identity.role}`;
-      roleBadge.className = "badge " + (identity.role === "admin" ? "green" : identity.role === "engineer" ? "blue" : "amber");
-    }
-
-    function signOut() {
-      state.token = null;
-      state.identity = null;
-      document.getElementById("appShell").classList.add("hidden");
-      document.getElementById("identityBar").classList.add("hidden");
-      document.getElementById("loginSection").classList.remove("hidden");
-      document.getElementById("loginPassword").value = "";
-    }
-
-    function renderChunks(chunks) {
-      const container = document.getElementById("chunksContainer");
-      const badge = document.getElementById("evidenceCountBadge");
-      badge.textContent = `${chunks.length} chunks`;
-      container.innerHTML = "";
-      if (!chunks.length) {
-        container.appendChild(el("div", { class: "muted", text: "No authorized chunks matched inside the current tenant/role scope." }));
-        return;
-      }
-      chunks.forEach((c, idx) => {
-        const meta = el("div", { class: "chunk-meta" }, [
-          el("span", { class: "badge blue", text: `S${idx + 1}` }),
-          el("strong", { text: c.title }),
-          el("span", { class: "badge", text: c.service }),
-          el("span", { class: "badge " + (c.visibility_tier === "restricted" ? "red" : c.visibility_tier === "public" ? "green" : "amber"), text: c.visibility_tier }),
-          el("span", { class: "badge", text: `rrf:${c.rrf_score.toFixed(4)} vec:${c.vector_score.toFixed(3)} lex:${c.lexical_score.toFixed(3)}` }),
-        ]);
-        const sec = el("div", { class: "muted", text: `Section: ${c.section_path}`, style: "margin-bottom:6px;" });
-        const body = el("div", { class: "chunk-text", text: c.content });
-        container.appendChild(el("div", { class: "chunk-card" }, [meta, sec, body]));
-      });
-    }
-
-    async function runAsk() {
-      const question = document.getElementById("questionInput").value.trim();
-      if (!question) return;
-      const mode = document.getElementById("modeSelect").value;
-      const service = document.getElementById("serviceFilter").value.trim() || null;
-      const docType = document.getElementById("docTypeFilter").value || null;
-      const statsBadge = document.getElementById("askStatsBadge");
-      const box = document.getElementById("answerContainer");
-      statsBadge.textContent = "running...";
-      box.className = "answer-box muted";
-      box.textContent = "Executing RLS-scoped hybrid search and grounded synthesis...";
-
-      try {
-        const res = await api("/api/v1/ask", {
-          method: "POST",
-          body: JSON.stringify({ question, mode, service, doc_type: docType, top_k: 6 }),
-        });
-        statsBadge.textContent = `${res.mode} · ${res.latency_ms} ms · ${res.model_used}`;
-        statsBadge.className = "badge " + (res.abstained ? "amber" : "green");
-        box.className = "answer-box" + (res.abstained ? " abstained" : "");
-        box.textContent = res.answer;
-        renderChunks(res.retrieved_chunks || []);
-      } catch (err) {
-        statsBadge.textContent = "error";
-        statsBadge.className = "badge red";
-        box.textContent = "Error: " + err.message;
-      }
-    }
-
-    async function runSearchOnly() {
-      const query = document.getElementById("questionInput").value.trim();
-      if (!query) return;
-      const mode = document.getElementById("modeSelect").value;
-      const service = document.getElementById("serviceFilter").value.trim() || null;
-      const docType = document.getElementById("docTypeFilter").value || null;
-      const statsBadge = document.getElementById("askStatsBadge");
-      const box = document.getElementById("answerContainer");
-      try {
-        const res = await api("/api/v1/search", {
-          method: "POST",
-          body: JSON.stringify({ query, mode, service, doc_type: docType, top_k: 6 }),
-        });
-        statsBadge.textContent = `search (${res.mode}) · ${res.latency_ms} ms`;
-        box.className = "answer-box";
-        box.textContent = `Retrieved ${res.results.length} RLS-scoped chunks for tenant ${state.identity.tenant_slug} (role=${res.role}).`;
-        renderChunks(res.results);
-      } catch (err) {
-        box.textContent = "Search error: " + err.message;
-      }
-    }
-
-    async function loadDocuments() {
-      const tbody = document.getElementById("docsTableBody");
-      tbody.innerHTML = "";
-      try {
-        const docs = await api("/api/v1/documents");
-        for (const d of docs) {
-          const inspectBtn = el("button", { class: "ghost", text: "Chunks" });
-          inspectBtn.addEventListener("click", () => previewDocChunks(d.id, d.title));
-          const row = el("tr", {}, [
-            el("td", { text: d.title }),
-            el("td", { text: d.service }),
-            el("td", { text: d.doc_type }),
-            el("td", {}, [el("span", { class: "badge " + (d.visibility_tier === "restricted" ? "red" : d.visibility_tier === "public" ? "green" : "amber"), text: d.visibility_tier })]),
-            el("td", { text: String(d.chunk_count) }),
-            el("td", {}, [inspectBtn]),
-          ]);
-          tbody.appendChild(row);
-        }
-      } catch (err) {
-        tbody.appendChild(el("tr", {}, [el("td", { colspan: "6", text: err.message })]));
-      }
-    }
-
-    async function previewDocChunks(docId, title) {
-      const box = document.getElementById("docChunksPreview");
-      box.innerHTML = "";
-      try {
-        const res = await api(`/api/v1/documents/${docId}/chunks`);
-        box.appendChild(el("h3", { text: `Chunks for: ${title}` }));
-        for (const ch of res.chunks) {
-          box.appendChild(el("div", { class: "chunk-card" }, [
-            el("div", { class: "muted", text: `#${ch.chunk_index} · ${ch.section_path} (${ch.token_count} tok)` }),
-            el("div", { class: "chunk-text", text: ch.content }),
-          ]));
-        }
-      } catch (err) {
-        box.appendChild(el("div", { class: "muted", text: err.message }));
-      }
-    }
-
-    async function loadRlsStatus() {
-      const cards = document.getElementById("rlsCards");
-      const tbody = document.getElementById("rlsTablesBody");
-      try {
-        const data = await api("/api/v1/security/rls-status");
-        cards.innerHTML = "";
-        const items = [
-          ["DB Role", `${data.role_privileges.role_name} (super=${data.role_privileges.is_superuser})`],
-          ["Unset Context Rows", `${data.fail_closed_without_context.visible_documents} docs / ${data.fail_closed_without_context.visible_chunks} chunks`],
-          ["Scoped Tenant Rows", `${data.scoped_with_rls.visible_documents} docs / ${data.scoped_with_rls.visible_chunks} chunks`],
-          ["Active Identity", `${data.active_tenant_slug} (${data.active_role})`],
-        ];
-        for (const [k, v] of items) {
-          cards.appendChild(el("div", { class: "card" }, [
-            el("div", { class: "stat-lbl", text: k }),
-            el("div", { class: "stat-val", style: "font-size:15px;", text: v }),
-          ]));
-        }
-        tbody.innerHTML = "";
-        for (const t of data.tables) {
-          tbody.appendChild(el("tr", {}, [
-            el("td", { text: t.tablename }),
-            el("td", { text: t.relrowsecurity ? "YES" : "NO" }),
-            el("td", { text: t.relforcerowsecurity ? "YES (FORCED)" : "NO" }),
-          ]));
-        }
-      } catch (err) {
-        cards.textContent = err.message;
-      }
-    }
-
-    async function loadAuditLogs() {
-      const container = document.getElementById("auditLogsContainer");
-      container.innerHTML = "";
-      if (!state.identity || state.identity.role !== "admin") {
-        container.textContent = "Audit log endpoint requires admin role (enforced by RBAC + Postgres RLS).";
-        return;
-      }
-      try {
-        const logs = await api("/api/v1/audit-logs");
-        const tbl = el("table", {}, [
-          el("thead", {}, [el("tr", {}, [
-            el("th", { text: "Action" }),
-            el("th", { text: "Role" }),
-            el("th", { text: "Status" }),
-            el("th", { text: "Resource" }),
-          ])]),
-          el("tbody", {}, logs.slice(0, 12).map((l) => el("tr", {}, [
-            el("td", { text: l.action }),
-            el("td", { text: l.user_role }),
-            el("td", { text: l.status }),
-            el("td", { text: `${l.resource_type}:${String(l.resource_id).slice(0, 8)}` }),
-          ]))),
-        ]);
-        container.appendChild(tbl);
-      } catch (err) {
-        container.textContent = err.message;
-      }
-    }
-
-    async function loadEvalReport() {
-      const box = document.getElementById("evalReportContainer");
-      box.innerHTML = "";
-      try {
-        const res = await api("/api/v1/evals/latest");
-        if (!res.available) {
-          box.textContent = res.message;
-          return;
-        }
-        const rep = res.report;
-        const tbl = el("table", {}, [
-          el("thead", {}, [el("tr", {}, [
-            el("th", { text: "Configuration" }),
-            el("th", { text: "Hit Rate@5" }),
-            el("th", { text: "MRR" }),
-            el("th", { text: "nDCG@5" }),
-            el("th", { text: "Leakage" }),
-            el("th", { text: "Abstain Acc" }),
-            el("th", { text: "Cite Valid" }),
-          ])]),
-          el("tbody", {}, Object.entries(rep.modes).map(([mode, m]) => el("tr", {}, [
-            el("td", { text: mode }),
-            el("td", { text: ((m.hit_rate_at_k ?? m.recall_at_k) * 100).toFixed(1) + "%" }),
-            el("td", { text: m.mrr.toFixed(3) }),
-            el("td", { text: m.ndcg_at_k.toFixed(3) }),
-            el("td", { text: (m.cross_tenant_leakage_rate * 100).toFixed(1) + "%" }),
-            el("td", { text: (m.abstention_accuracy * 100).toFixed(1) + "%" }),
-            el("td", { text: (m.citation_validity_rate * 100).toFixed(1) + "%" }),
-          ]))),
-        ]);
-        box.appendChild(el("div", { class: "muted", text: `Evaluated ${rep.total_cases} RAG cases at ${rep.generated_at}`, style: "margin-bottom:10px;" }));
-        box.appendChild(tbl);
-
-        if (rep.security_eval && rep.security_eval.checks) {
-          const sec = rep.security_eval;
-          box.appendChild(el("h3", { text: `Security & Privacy Controls (${sec.passed_checks}/${sec.total_checks} passed)`, style: "margin-top:16px;" }));
-          const secTbl = el("table", {}, [
-            el("thead", {}, [el("tr", {}, [
-              el("th", { text: "Security Check" }),
-              el("th", { text: "Status" }),
-            ])]),
-            el("tbody", {}, Object.entries(sec.checks).map(([chk, d]) => el("tr", {}, [
-              el("td", { text: chk }),
-              el("td", {}, [el("span", { class: "badge " + (d.passed ? "green" : "red"), text: d.passed ? "PASS" : "FAIL" })]),
-            ]))),
-          ]);
-          box.appendChild(secTbl);
-        }
-      } catch (err) {
-        box.textContent = err.message;
-      }
-    }
-
-    document.getElementById("loginForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const errEl = document.getElementById("loginError");
-      errEl.textContent = "";
-      try {
-        const res = await api("/api/v1/auth/login", {
-          method: "POST",
-          body: JSON.stringify({
-            tenant_slug: document.getElementById("loginTenant").value.trim(),
-            email: document.getElementById("loginEmail").value.trim(),
-            password: document.getElementById("loginPassword").value,
-          }),
-        });
-        state.token = res.access_token;
-        showWorkspace(res);
-        await Promise.all([loadDocuments(), loadRlsStatus(), loadAuditLogs(), loadEvalReport()]);
-      } catch (err) {
-        errEl.textContent = err.message;
-      }
-    });
-
-    document.getElementById("logoutBtn").addEventListener("click", signOut);
-
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-        btn.classList.add("active");
-        document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
-      });
-    });
-
-    const chipsEl = document.getElementById("promptChips");
-    for (const c of PROMPT_CHIPS) {
-      const chip = el("button", { class: "chip", text: c.label });
-      chip.addEventListener("click", () => {
-        document.getElementById("questionInput").value = c.q;
-        runAsk();
-      });
-      chipsEl.appendChild(chip);
-    }
-
-    document.getElementById("askBtn").addEventListener("click", runAsk);
-    document.getElementById("searchOnlyBtn").addEventListener("click", runSearchOnly);
-    document.getElementById("questionInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") runAsk();
-    });
-    document.getElementById("refreshDocsBtn").addEventListener("click", loadDocuments);
-    document.getElementById("refreshRlsBtn").addEventListener("click", () => { loadRlsStatus(); loadAuditLogs(); });
-    document.getElementById("refreshEvalBtn").addEventListener("click", loadEvalReport);
-
-    document.getElementById("ingestForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const statusEl = document.getElementById("ingestStatus");
-      statusEl.textContent = "Masking PII, chunking, embedding, and inserting with RLS...";
-      try {
-        const res = await api("/api/v1/documents", {
-          method: "POST",
-          body: JSON.stringify({
-            external_id: document.getElementById("docExtId").value.trim(),
-            title: document.getElementById("docTitle").value.trim(),
-            service: document.getElementById("docService").value.trim(),
-            doc_type: document.getElementById("docType").value,
-            visibility_tier: document.getElementById("docTier").value,
-            raw_content: document.getElementById("docContent").value,
-          }),
-        });
-        const red = res.pii_redactions && Object.keys(res.pii_redactions).length
-          ? ` | PII redacted: ${JSON.stringify(res.pii_redactions)}`
-          : "";
-        statusEl.textContent = `Status: ${res.status} (${res.chunk_count} chunks indexed${red})`;
-        await loadDocuments();
-      } catch (err) {
-        statusEl.textContent = "Failed: " + err.message;
-      }
-    });
-  </script>
+  <script src="/static/app.js"></script>
 </body>
 </html>

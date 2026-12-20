@@ -5,16 +5,19 @@ from __future__ import annotations
 import json
 import uuid
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
+import psycopg
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 
 from copilot.config import Settings, get_settings, validate_security_settings
 from copilot.db import DatabaseManager
 from copilot.embeddings import create_embedder
-from copilot.ingestion import IngestionService
+from copilot.ingestion import DocumentConflictError, IngestionService, TenantQuotaExceededError
 from copilot.rag import CopilotRAGService
 from copilot.retrieval import HybridRetriever
 from copilot.schemas import (
@@ -22,6 +25,7 @@ from copilot.schemas import (
     AskResponse,
     AuditLogEntry,
     AuthenticatedIdentity,
+    ChangePasswordRequest,
     CreateTenantRequest,
     CreateUserRequest,
     DocType,
@@ -32,10 +36,11 @@ from copilot.schemas import (
     SearchRequest,
     SearchResponse,
     TokenResponse,
+    UpdateUserRequest,
     UserSummary,
 )
 from copilot.security import (
-    LoginRateLimiter,
+    PostgresLoginRateLimiter,
     TenantContext,
     VisibilityTier,
     create_access_token,
@@ -43,12 +48,31 @@ from copilot.security import (
     hash_password,
     require_provisioning_key,
     require_roles,
+    verify_password,
     verify_password_constant_work,
 )
 from copilot.seed import seed_tenants_and_docs
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 REPORTS_DIR = Path(__file__).resolve().parents[2] / "evals" / "reports"
+
+_BINARY_MAGIC_PREFIXES = (
+    b"%PDF-",
+    b"\x89PNG\r\n\x1a\n",
+    b"PK\x03\x04",
+    b"\x1f\x8b",
+    b"\xff\xd8\xff",
+    b"\x7fELF",
+    b"MZ",
+)
+
+
+def _client_ip(request: Request, settings: Settings) -> str:
+    if settings.trust_proxy_headers:
+        xff = request.headers.get("X-Forwarded-For", "")
+        if xff:
+            return xff.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -64,6 +88,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ingestion = IngestionService(db=db, embedder=embedder, settings=resolved_settings)
         retriever = HybridRetriever(db=db, embedder=embedder, settings=resolved_settings)
         rag = CopilotRAGService(db=db, retriever=retriever, settings=resolved_settings)
+        limiter = PostgresLoginRateLimiter(
+            db=db,
+            max_attempts=resolved_settings.login_max_attempts,
+            ip_max_attempts=resolved_settings.login_ip_max_attempts,
+            window_seconds=resolved_settings.login_window_seconds,
+            lockout_seconds=resolved_settings.login_lockout_seconds,
+            max_entries=resolved_settings.rate_limit_max_entries,
+        )
 
         application.state.settings = resolved_settings
         application.state.db = db
@@ -71,12 +103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.ingestion = ingestion
         application.state.retriever = retriever
         application.state.rag = rag
-        application.state.login_limiter = LoginRateLimiter(
-            max_attempts=resolved_settings.login_max_attempts,
-            ip_max_attempts=resolved_settings.login_ip_max_attempts,
-            window_seconds=resolved_settings.login_window_seconds,
-            lockout_seconds=resolved_settings.login_lockout_seconds,
-        )
+        application.state.login_limiter = limiter
 
         if resolved_settings.auto_seed:
             seed_tenants_and_docs(db=db, ingestion=ingestion)
@@ -86,12 +113,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             db.close()
 
+    docs_url = "/docs" if resolved_settings.enable_api_docs else None
+    redoc_url = "/redoc" if resolved_settings.enable_api_docs else None
+    openapi_url = "/openapi.json" if resolved_settings.enable_api_docs else None
+
     application = FastAPI(
         title=resolved_settings.app_name,
-        version="0.2.0",
+        version="0.3.0",
         lifespan=lifespan,
+        docs_url=docs_url,
+        redoc_url=redoc_url,
+        openapi_url=openapi_url,
     )
     application.state.settings = resolved_settings
+
+    @application.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self'; "
+            "style-src 'self'; "
+            "img-src 'self' data:; "
+            "frame-ancestors 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'"
+        )
+        return response
 
     if STATIC_DIR.exists():
         application.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -101,33 +153,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         index_path = STATIC_DIR / "index.html"
         if index_path.exists():
             return FileResponse(str(index_path))
-        return {"message": resolved_settings.app_name, "docs_url": "/docs"}
+        return {"message": resolved_settings.app_name}
 
     @application.get("/health")
-    def health(request: Request) -> dict[str, object]:
-        db: DatabaseManager = request.app.state.db
-        rls_info = db.verify_rls_role()
-        role = rls_info.get("role", {})
-        tables = rls_info.get("tables", [])
-        all_rls_forced = bool(tables) and all(
-            t["relrowsecurity"] and t["relforcerowsecurity"] for t in tables
-        )
-        return {
-            "status": "ok",
-            "app": resolved_settings.app_name,
-            "db_role": role.get("role_name"),
-            "is_superuser": role.get("is_superuser"),
-            "bypass_rls": role.get("bypass_rls"),
-            "rls_enforced_all_tables": all_rls_forced,
-            "embedding_provider": resolved_settings.embedding_provider,
-            "llm_provider": resolved_settings.llm_provider,
-        }
+    def health() -> dict[str, str]:
+        """Minimal unauthenticated liveness check without DB queries or config disclosure."""
+        return {"status": "ok"}
 
     @application.post("/api/v1/auth/login", response_model=TokenResponse)
     def login(payload: LoginRequest, request: Request) -> TokenResponse:
-        limiter: LoginRateLimiter = request.app.state.login_limiter
-        client_ip = request.client.host if request.client else "unknown"
-        retry_after = limiter.check_allowed(client_ip, payload.tenant_slug, payload.email)
+        limiter: PostgresLoginRateLimiter = request.app.state.login_limiter
+        ip_addr = _client_ip(request, resolved_settings)
+        retry_after = limiter.check_allowed(ip_addr, payload.tenant_slug, payload.email)
         if retry_after is not None:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -136,28 +173,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
         db: DatabaseManager = request.app.state.db
-        with db.admin_connection() as conn:
+        with db.auth_connection() as conn:
             row = conn.execute(
-                """
-                SELECT u.id AS user_id, u.email, u.display_name, u.role, u.password_hash,
-                       t.id AS tenant_id, t.slug AS tenant_slug, t.name AS tenant_name
-                FROM users u
-                JOIN tenants t ON t.id = u.tenant_id
-                WHERE t.slug = %s AND lower(u.email) = lower(%s)
-                """,
+                "SELECT * FROM auth_lookup_login(%s, %s)",
                 (payload.tenant_slug, payload.email),
             ).fetchone()
 
         stored_hash = row["password_hash"] if row is not None else None
-        if not verify_password_constant_work(payload.password, stored_hash):
-            limiter.record_failure(client_ip, payload.tenant_slug, payload.email)
+        ok = verify_password_constant_work(payload.password, stored_hash)
+        if not ok or row is None or not row["is_active"]:
+            limiter.record_failure(ip_addr, payload.tenant_slug, payload.email)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid tenant slug, email, or password",
             )
 
-        limiter.record_success(client_ip, payload.tenant_slug, payload.email)
-        assert row is not None
+        limiter.record_success(ip_addr, payload.tenant_slug, payload.email)
+
+        role = row["role"]
+        if role not in ("admin", "engineer", "viewer"):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid role")
 
         ctx = TenantContext(
             tenant_id=row["tenant_id"],
@@ -165,7 +200,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             user_id=row["user_id"],
             email=row["email"],
             display_name=row["display_name"],
-            role=row["role"],
+            role=role,
+            jti=uuid.uuid4(),
+            token_version=int(row["token_version"]),
         )
         token = create_access_token(
             ctx,
@@ -182,6 +219,50 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             display_name=ctx.display_name,
             role=ctx.role,
         )
+
+    @application.post("/api/v1/auth/logout")
+    def logout(
+        request: Request,
+        ctx: TenantContext = Depends(get_tenant_context),
+    ) -> dict[str, bool]:
+        if ctx.jti is None:
+            raise HTTPException(status_code=400, detail="Token missing jti")
+        db: DatabaseManager = request.app.state.db
+        exp_dt = datetime.fromtimestamp(ctx.expires_at or 0, tz=UTC)
+        with db.auth_connection() as conn:
+            conn.execute("SELECT auth_revoke_token(%s, %s)", (ctx.jti, exp_dt))
+        return {"revoked": True}
+
+    @application.post("/api/v1/auth/change-password")
+    def change_password(
+        payload: ChangePasswordRequest,
+        request: Request,
+        ctx: TenantContext = Depends(get_tenant_context),
+    ) -> dict[str, object]:
+        db: DatabaseManager = request.app.state.db
+        with db.auth_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM auth_lookup_login(%s, %s)",
+                (ctx.tenant_slug, ctx.email),
+            ).fetchone()
+            if row is None or not verify_password(payload.current_password, row["password_hash"]):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Current password is incorrect",
+                )
+            new_hash = hash_password(payload.new_password)
+            new_ver_row = conn.execute(
+                "SELECT auth_change_password(%s, %s, %s) AS ver",
+                (ctx.tenant_id, ctx.user_id, new_hash),
+            ).fetchone()
+            if ctx.jti is not None:
+                exp_dt = datetime.fromtimestamp(ctx.expires_at or 0, tz=UTC)
+                conn.execute("SELECT auth_revoke_token(%s, %s)", (ctx.jti, exp_dt))
+
+        return {
+            "updated": True,
+            "token_version": int(new_ver_row["ver"]) if new_ver_row else ctx.token_version + 1,
+        }
 
     @application.get("/api/v1/auth/me", response_model=AuthenticatedIdentity)
     def auth_me(ctx: TenantContext = Depends(get_tenant_context)) -> AuthenticatedIdentity:
@@ -201,31 +282,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         dependencies=[Depends(require_provisioning_key)],
     )
     def create_tenant(payload: CreateTenantRequest, request: Request) -> TokenResponse:
-        """Provision a new isolated tenant workspace (requires X-Provisioning-Key)."""
+        """Provision a new isolated tenant workspace via non-superuser copilot_auth."""
         db: DatabaseManager = request.app.state.db
         pw_hash = hash_password(payload.admin_password)
-        with db.admin_connection() as conn:
-            exists = conn.execute(
-                "SELECT id FROM tenants WHERE slug = %s",
-                (payload.slug,),
-            ).fetchone()
-            if exists is not None:
-                raise HTTPException(status_code=409, detail="Tenant slug already exists")
-
-            tenant_id = uuid.uuid4()
-            user_id = uuid.uuid4()
-            conn.execute(
-                "INSERT INTO tenants (id, slug, name, plan) VALUES (%s, %s, %s, %s)",
-                (tenant_id, payload.slug, payload.name, payload.plan),
-            )
-            conn.execute(
-                """
-                INSERT INTO users (id, tenant_id, email, display_name, role, password_hash)
-                VALUES (%s, %s, %s, %s, 'admin', %s)
-                """,
-                (user_id, tenant_id, payload.admin_email, payload.admin_name, pw_hash),
-            )
-            conn.commit()
+        tenant_id = uuid.uuid4()
+        user_id = uuid.uuid4()
+        try:
+            with db.auth_connection() as conn:
+                conn.execute(
+                    "SELECT provision_tenant_with_admin(%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        tenant_id,
+                        payload.slug,
+                        payload.name,
+                        payload.plan,
+                        user_id,
+                        payload.admin_email,
+                        payload.admin_name,
+                        pw_hash,
+                    ),
+                )
+        except psycopg.errors.UniqueViolation as exc:
+            raise HTTPException(status_code=409, detail="Tenant slug already exists") from exc
 
         ctx = TenantContext(
             tenant_id=tenant_id,
@@ -234,6 +312,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             email=payload.admin_email,
             display_name=payload.admin_name,
             role="admin",
+            jti=uuid.uuid4(),
+            token_version=1,
         )
         token = create_access_token(
             ctx,
@@ -259,7 +339,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db: DatabaseManager = request.app.state.db
         with db.tenant_connection(ctx) as conn:
             rows = conn.execute(
-                "SELECT id, email, display_name, role, created_at FROM users ORDER BY email ASC"
+                "SELECT id, email, display_name, role, is_active, token_version, created_at "
+                "FROM users ORDER BY email ASC"
             ).fetchall()
             return [UserSummary(**r) for r in rows]
 
@@ -281,15 +362,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(status_code=409, detail="User email already exists in tenant")
             row = conn.execute(
                 """
-                INSERT INTO users (id, tenant_id, email, display_name, role, password_hash)
-                VALUES (%s, %s, %s, %s, %s, %s)
-                RETURNING id, email, display_name, role, created_at
+                INSERT INTO users (
+                    id, tenant_id, email, display_name, role, password_hash, is_active, token_version
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, true, 1)
+                RETURNING id, email, display_name, role, is_active, token_version, created_at
                 """,
                 (user_id, ctx.tenant_id, payload.email, payload.display_name, payload.role, pw_hash),
             ).fetchone()
             conn.execute(
                 """
-                INSERT INTO audit_logs (tenant_id, user_id, user_role, action, resource_type, resource_id, status, details)
+                INSERT INTO audit_logs (
+                    tenant_id, user_id, user_role, action, resource_type, resource_id, status, details
+                )
                 VALUES (%s, %s, %s, 'create_user', 'user', %s, 'created', %s::jsonb)
                 """,
                 (
@@ -302,6 +387,86 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             return UserSummary(**row)
 
+    @application.patch("/api/v1/users/{target_user_id}", response_model=UserSummary)
+    def update_tenant_user(
+        target_user_id: uuid.UUID,
+        payload: UpdateUserRequest,
+        request: Request,
+        ctx: TenantContext = Depends(require_roles("admin")),
+    ) -> UserSummary:
+        """Update role or active status and increment token_version to invalidate stale tokens."""
+        if payload.role is None and payload.is_active is None:
+            raise HTTPException(status_code=422, detail="Provide role or is_active to update")
+        if target_user_id == ctx.user_id and payload.is_active is False:
+            raise HTTPException(status_code=400, detail="Admin cannot disable their own account")
+
+        db: DatabaseManager = request.app.state.db
+        with db.tenant_connection(ctx) as conn:
+            current = conn.execute(
+                "SELECT id, role, is_active FROM users WHERE id = %s",
+                (target_user_id,),
+            ).fetchone()
+            if current is None:
+                raise HTTPException(status_code=404, detail="User not found in tenant")
+
+            next_role = payload.role if payload.role is not None else current["role"]
+            next_active = payload.is_active if payload.is_active is not None else current["is_active"]
+
+            updated = conn.execute(
+                """
+                UPDATE users
+                SET role = %s,
+                    is_active = %s,
+                    token_version = token_version + 1
+                WHERE id = %s
+                RETURNING id, email, display_name, role, is_active, token_version, created_at
+                """,
+                (next_role, next_active, target_user_id),
+            ).fetchone()
+            conn.execute(
+                """
+                INSERT INTO audit_logs (
+                    tenant_id, user_id, user_role, action, resource_type, resource_id, status, details
+                )
+                VALUES (%s, %s, %s, 'update_user', 'user', %s, 'updated', %s::jsonb)
+                """,
+                (
+                    ctx.tenant_id,
+                    ctx.user_id,
+                    ctx.role,
+                    str(target_user_id),
+                    json.dumps({"role": next_role, "is_active": next_active}),
+                ),
+            )
+            return UserSummary(**updated)
+
+    @application.delete("/api/v1/users/{target_user_id}")
+    def delete_tenant_user(
+        target_user_id: uuid.UUID,
+        request: Request,
+        ctx: TenantContext = Depends(require_roles("admin")),
+    ) -> dict[str, object]:
+        if target_user_id == ctx.user_id:
+            raise HTTPException(status_code=400, detail="Admin cannot delete their own active account")
+        db: DatabaseManager = request.app.state.db
+        with db.tenant_connection(ctx) as conn:
+            row = conn.execute(
+                "DELETE FROM users WHERE id = %s RETURNING id",
+                (target_user_id,),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="User not found in tenant")
+            conn.execute(
+                """
+                INSERT INTO audit_logs (
+                    tenant_id, user_id, user_role, action, resource_type, resource_id, status, details
+                )
+                VALUES (%s, %s, %s, 'delete_user', 'user', %s, 'deleted', '{}'::jsonb)
+                """,
+                (ctx.tenant_id, ctx.user_id, ctx.role, str(target_user_id)),
+            )
+        return {"deleted": True, "user_id": str(target_user_id)}
+
     @application.get("/api/v1/documents", response_model=list[DocumentSummary])
     def list_documents(
         request: Request,
@@ -310,6 +475,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ingestion: IngestionService = request.app.state.ingestion
         rows = ingestion.list_documents(ctx)
         return [DocumentSummary(**r) for r in rows]
+
+    def _run_ingest(ingestion: IngestionService, ctx: TenantContext, req: DocumentIngestRequest) -> DocumentIngestResponse:
+        try:
+            return ingestion.ingest_document(ctx, req)
+        except DocumentConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except TenantQuotaExceededError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @application.post("/api/v1/documents", response_model=DocumentIngestResponse, status_code=201)
     def ingest_document(
@@ -332,7 +507,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
             )
         ingestion: IngestionService = request.app.state.ingestion
-        return ingestion.ingest_document(ctx, payload)
+        return _run_ingest(ingestion, ctx, payload)
 
     @application.post("/api/v1/documents/upload", response_model=DocumentIngestResponse, status_code=201)
     async def upload_document(
@@ -362,18 +537,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     status_code=413,
                     detail=f"Uploaded file exceeds maximum allowed size of {max_bytes} bytes.",
                 )
-        raw_text = bytes(chunks_buf).decode("utf-8", errors="replace")
+
+        raw_bytes = bytes(chunks_buf)
+        if b"\x00" in raw_bytes or any(raw_bytes.startswith(sig) for sig in _BINARY_MAGIC_PREFIXES):
+            raise HTTPException(
+                status_code=422,
+                detail="Binary files and NUL bytes are not supported; upload plain UTF-8 text or Markdown.",
+            )
+        try:
+            raw_text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Uploaded file is not valid UTF-8 text.",
+            ) from exc
+
+        try:
+            req = DocumentIngestRequest(
+                external_id=external_id,
+                title=title,
+                service=service,
+                doc_type=doc_type,
+                visibility_tier=visibility_tier,
+                source_uri=f"upload://{file.filename or external_id}",
+                raw_content=raw_text,
+            )
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=exc.errors()) from exc
+
         ingestion: IngestionService = request.app.state.ingestion
-        req = DocumentIngestRequest(
-            external_id=external_id,
-            title=title,
-            service=service,
-            doc_type=doc_type,
-            visibility_tier=visibility_tier,
-            source_uri=f"upload://{file.filename or external_id}",
-            raw_content=raw_text,
-        )
-        return ingestion.ingest_document(ctx, req)
+        return _run_ingest(ingestion, ctx, req)
 
     @application.get("/api/v1/documents/{document_id}/chunks")
     def get_document_chunks(
@@ -500,9 +693,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.get("/api/v1/security/rls-status")
     def rls_status(
         request: Request,
-        ctx: TenantContext = Depends(get_tenant_context),
+        ctx: TenantContext = Depends(require_roles("admin")),
     ) -> dict[str, object]:
-        """Prove PostgreSQL RLS enforcement live: compare scoped vs unset context."""
+        """Admin-only live PostgreSQL RLS diagnostic comparing scoped vs unset context."""
         db: DatabaseManager = request.app.state.db
         meta = db.verify_rls_role()
         with db.raw_app_connection() as raw_conn:
@@ -534,17 +727,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @application.get("/api/v1/evals/latest")
-    def latest_evals() -> dict[str, object]:
+    def latest_evals(
+        ctx: TenantContext = Depends(require_roles("admin")),
+    ) -> dict[str, object]:
+        """Admin-only endpoint returning latest RAG & security evaluation report."""
         report_path = REPORTS_DIR / "latest_report.json"
         if not report_path.exists():
             return {"available": False, "message": "Run `python -m evals.runner` to generate report."}
         return {"available": True, "report": json.loads(report_path.read_text(encoding="utf-8"))}
 
     return application
-
-
-try:
-    app = create_app()
-except RuntimeError:
-    # Allow importing copilot.app for tests; create_app() / --factory fails closed if AUTH_SECRET is unset
-    app = None  # type: ignore[assignment]

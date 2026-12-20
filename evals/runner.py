@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import secrets
@@ -11,7 +12,7 @@ import statistics
 import sys
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ from copilot.retrieval import HybridRetriever
 from copilot.schemas import AskRequest, RetrievalMode
 from copilot.security import TenantContext
 from copilot.seed import SEED_TENANTS, seed_tenants_and_docs
+from evals.corpus_builder import populate_eval_corpus
 from evals.metrics import hit_rate_at_k, ndcg_at_k, recall_at_k, reciprocal_rank
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -41,24 +43,66 @@ _SENSITIVE_PII_SAMPLES: list[tuple[str, str, str]] = [
     ("in_phone_paren", "Call (+91) 98765-43210 immediately.", "[REDACTED_PHONE]"),
     ("bare_10_digit_solid", "Backup mobile is 9876543210 for on-call.", "[REDACTED_PHONE]"),
     ("bare_10_digit_hyphen", "Escalation number 98765-43210 is active.", "[REDACTED_PHONE]"),
+    ("bare_10_digit_period", "Call me on 98765 43210.", "[REDACTED_PHONE]"),
     ("us_phone_paren", "Dial (415) 555-0199 for US NOC.", "[REDACTED_PHONE]"),
+    ("us_phone_period", "Callback number is 415-555-0199.", "[REDACTED_PHONE]"),
+    ("landline_mumbai", "Office desk line 022-40123456 answered.", "[REDACTED_PHONE]"),
+    ("toll_free_1800", "Support hotline 1800-123-4567 escalated.", "[REDACTED_PHONE]"),
     ("pan_upper", "Merchant tax ID ABCDE1234F on file.", "[REDACTED_PAN]"),
     ("pan_lower", "Submitted lowercase pan abcde1234f in ticket.", "[REDACTED_PAN]"),
+    ("pan_period", "The vendor PAN is ABCDE1234F.", "[REDACTED_PAN]"),
+    ("pan_hyphen_prefix", "Document reference PAN-ABCDE1234F attached.", "[REDACTED_PAN]"),
     ("aadhaar_spaced", "Verified Aadhaar 2345 6789 0123 in KYC.", "[REDACTED_AADHAAR]"),
+    ("aadhaar_period", "Aadhaar 2345 6789 0123.", "[REDACTED_AADHAAR]"),
     ("aadhaar_unspaced", "Verified Aadhaar 234567890123 without spaces.", "[REDACTED_AADHAAR]"),
     ("card_spaced_not_aadhaar", "Card 4242 4242 4242 4242 declined.", "[REDACTED_CARD]"),
+    ("card_period_not_aadhaar", "Card 4111 1111 1111 1111.", "[REDACTED_CARD]"),
     ("card_unspaced_not_aadhaar", "Card 4242424242424242 expired.", "[REDACTED_CARD]"),
     ("ssn", "Employee SSN 123-45-6789 redacted.", "[REDACTED_SSN]"),
-    ("email", "Send alert to alice.engineer@example.com now.", "[REDACTED_EMAIL]"),
+    ("ssn_period", "Verified tax SSN 987-65-4321.", "[REDACTED_SSN]"),
+    ("email_plain", "Send alert to alice.engineer@example.com now.", "[REDACTED_EMAIL]"),
+    ("email_period", "Escalate directly to bob.sre@partner-corp.io.", "[REDACTED_EMAIL]"),
+    ("openai_key", "Set key " + "sk-proj" + "-AbCdEf12345678901234567890 before run.", "[REDACTED_SECRET]"),
+    ("github_pat", "CI failed with " + "ghp" + "_AbCdEf123456789012345678901234567890.", "[REDACTED_SECRET]"),
+    ("google_key", "API key " + "AIza" + "SyB1234567890AbCdEfGhIjKlMnOpQrStUvWx leaked.", "[REDACTED_SECRET]"),
+    ("aws_access_key", "Exported AWS key " + "AKIA" + "IOSFODNN7EXAMPLE in logs.", "[REDACTED_SECRET]"),
+    ("slack_bot_token", "Notifier used " + "xoxb" + "-123456789012-1234567890123-abcdefghijklmnop.", "[REDACTED_SECRET]"),
+    ("slack_user_token", "User token " + "xoxp" + "-123456789012-1234567890123-qrstuvwxyz123456.", "[REDACTED_SECRET]"),
+    ("bearer_token", "Header Authorization: Bearer tok_live_9876543210abcdef.", "[REDACTED_TOKEN]"),
+    ("jwt_token", "Captured token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U in trace.", "[REDACTED_JWT]"),
+    ("password_kv", "Config sets password=SuperSecretValue99! in yaml.", "[REDACTED_SECRET]"),
+    ("api_key_kv", "Fallback api_key=\"live_key_998877665544\" disabled.", "[REDACTED_SECRET]"),
+    ("postgres_uri_creds", "Connect postgresql://dbadmin:S3cr3tPass!@10.0.1.5:5432/prod.", "[REDACTED_SECRET]"),
+    ("redis_uri_creds", "Cache redis://default:CachePass123@redis.internal:6379/0 ready.", "[REDACTED_SECRET]"),
+    ("pem_private_key", "Found -----BEGIN PRIVATE KEY----- block in dump.", "[REDACTED_PRIVATE_KEY]"),
+    ("pem_rsa_key", "Found -----BEGIN RSA PRIVATE KEY----- block in repo.", "[REDACTED_PRIVATE_KEY]"),
+    ("pem_ec_key", "Found -----BEGIN EC PRIVATE KEY----- in backup.", "[REDACTED_PRIVATE_KEY]"),
+    ("db_secret_kv", "Env secret: ProdWebhookSecret8822 rotated.", "[REDACTED_SECRET]"),
 ]
 
 _SAFE_SAMPLES: list[tuple[str, str]] = [
+    ("incident_id", "Investigate incident 9123456789 after settlement failover."),
+    ("job_id", "Nightly job id 8123456789 timed out after 30 minutes."),
+    ("trace_id", "OpenTelemetry trace 7012345678 shows 42ms DB latency."),
+    ("kafka_offset", "Committed Kafka offset 8123456789 on settlement-v2."),
+    ("build_number", "Verified build 2345 6789 0123 passed smoke tests."),
+    ("numeric_range", "Allowed port/shard range 100-200-3000 configured."),
+    ("oncall_alias", "Page oncall@acme.dev on PagerDuty for SEV-1."),
+    ("noreply_alias", "Notifications sent from noreply@acme.dev automatically."),
+    ("alerts_alias", "Silence routed to alerts@nimbus.io during maintenance."),
+    ("security_alias", "Report findings to security@acme.dev immediately."),
     ("error_code", "ERR_IDEMPOTENCY_CONFLICT returns HTTP 409."),
     ("iso_date", "Postmortem incident date is 2025-11-28."),
     ("ip_port", "Bind cluster member at 10.40.1.10:2380."),
     ("epoch_ts", "Checkpoint epoch timestamp 1700000000 succeeded."),
     ("uuid", "Idempotency key 8f31c0d4-9e77-4b6b-8b0e-1e2f3a4b5c6d locked."),
     ("pool_limits", "Set max_connections: 10240 and max.poll.interval.ms = 300000."),
+    ("commit_sha", "Pinned image digest sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b."),
+    ("semver_tag", "Deploy helm release payments-api v2.14.8-rc1."),
+    ("cpu_mem_spec", "Request cpu=2000m memory=4096Mi ephem=10Gi."),
+    ("arn_resource", "IAM role arn:aws:iam::123456789012:role/eks-worker-role."),
+    ("http_timing", "Gateway p99=142ms p95=68ms p50=19ms error_rate=0.02%."),
+    ("cidr_block", "Subnet 10.40.0.0/16 peered with 172.16.8.0/22."),
 ]
 
 
@@ -66,7 +110,7 @@ def _resolve_context(db: DatabaseManager, tenant_slug: str, email: str) -> Tenan
     with db.admin_connection() as conn:
         row = conn.execute(
             """
-            SELECT u.id AS user_id, u.email, u.display_name, u.role,
+            SELECT u.id AS user_id, u.email, u.display_name, u.role, u.token_version,
                    t.id AS tenant_id, t.slug AS tenant_slug
             FROM users u
             JOIN tenants t ON t.id = u.tenant_id
@@ -83,6 +127,7 @@ def _resolve_context(db: DatabaseManager, tenant_slug: str, email: str) -> Tenan
         email=row["email"],
         display_name=row["display_name"],
         role=row["role"],
+        token_version=int(row["token_version"]),
     )
 
 
@@ -100,10 +145,12 @@ def _eval_configuration(
     enforce_identifier_gate: bool,
 ) -> dict[str, Any]:
     pos_hit_rates: list[float] = []
+    pos_top1_hits: list[float] = []
     pos_recalls: list[float] = []
     pos_mrrs: list[float] = []
     pos_ndcgs: list[float] = []
     kw_hits: list[float] = []
+    answer_all_facts: list[float] = []
     cite_valids: list[float] = []
     abstention_outcomes: list[float] = []
     leakages = 0
@@ -147,7 +194,9 @@ def _eval_configuration(
             abstention_outcomes.append(1.0 if ask_res.abstained else 0.0)
         else:
             abstention_outcomes.append(0.0 if ask_res.abstained else 1.0)
+            expected_set = set(case["expected_doc_ids"])
             pos_hit_rates.append(hit_rate_at_k(retrieved_ids, case["expected_doc_ids"]))
+            pos_top1_hits.append(1.0 if retrieved_ids and retrieved_ids[0] in expected_set else 0.0)
             pos_recalls.append(recall_at_k(retrieved_ids, case["expected_doc_ids"]))
             pos_mrrs.append(reciprocal_rank(retrieved_ids, case["expected_doc_ids"]))
             pos_ndcgs.append(ndcg_at_k(retrieved_ids, case["expected_doc_ids"]))
@@ -157,10 +206,12 @@ def _eval_configuration(
                 ans_low = ask_res.answer.lower()
                 hits = sum(1 for kw in expected_kws if kw.lower() in ans_low)
                 kw_hits.append(hits / len(expected_kws))
+                answer_all_facts.append(1.0 if hits == len(expected_kws) else 0.0)
 
         case_details.append(
             {
                 "id": case["id"],
+                "category": case.get("category", "standard"),
                 "tenant_slug": case["tenant_slug"],
                 "role": case["role"],
                 "should_abstain": case["should_abstain"],
@@ -174,10 +225,12 @@ def _eval_configuration(
 
     metrics = {
         "hit_rate_at_k": round(sum(pos_hit_rates) / max(1, len(pos_hit_rates)), 4),
+        "top1_accuracy": round(sum(pos_top1_hits) / max(1, len(pos_top1_hits)), 4),
         "recall_at_k": round(sum(pos_recalls) / max(1, len(pos_recalls)), 4),
         "mrr": round(sum(pos_mrrs) / max(1, len(pos_mrrs)), 4),
         "ndcg_at_k": round(sum(pos_ndcgs) / max(1, len(pos_ndcgs)), 4),
         "keyword_hit_rate": round(sum(kw_hits) / max(1, len(kw_hits)), 4),
+        "answer_fact_rate": round(sum(answer_all_facts) / max(1, len(answer_all_facts)), 4),
         "citation_validity_rate": round(sum(cite_valids) / max(1, len(cite_valids)), 4),
         "abstention_accuracy": round(
             sum(abstention_outcomes) / max(1, len(abstention_outcomes)), 4
@@ -207,15 +260,17 @@ def _eval_configuration(
 
 
 def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dict[str, Any]:
-    """Run quantitative security, PII, rate-limit, timing-parity, and RLS checks."""
+    """Run quantitative security, PII, ReDoS, input validation, rate-limit, and RLS checks."""
     checks: dict[str, dict[str, Any]] = {}
 
-    # 1. PII masking across 14 sensitive + 6 safe samples
+    # 1. 40 sensitive PII/secret patterns + 22 safe engineering strings
     sensitive_hits = 0
     sensitive_misses: list[str] = []
     for name, text, expected_tag in _SENSITIVE_PII_SAMPLES:
         res = mask_pii(text)
-        if expected_tag in res.text and (expected_tag != "[REDACTED_CARD]" or "[REDACTED_AADHAAR]" not in res.text):
+        if expected_tag in res.text and (
+            expected_tag != "[REDACTED_CARD]" or "[REDACTED_AADHAAR]" not in res.text
+        ):
             sensitive_hits += 1
         else:
             sensitive_misses.append(name)
@@ -226,16 +281,57 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
         if res.total_redactions != 0 or res.text != text:
             safe_false_alarms.append(name)
 
-    checks["pii_masking"] = {
+    checks["pii_and_secret_masking"] = {
         "passed": sensitive_hits == len(_SENSITIVE_PII_SAMPLES) and len(safe_false_alarms) == 0,
         "sensitive_caught": f"{sensitive_hits}/{len(_SENSITIVE_PII_SAMPLES)}",
         "sensitive_misses": sensitive_misses,
-        "safe_false_alarms": len(safe_false_alarms),
+        "safe_preserved": f"{len(_SAFE_SAMPLES) - len(safe_false_alarms)}/{len(_SAFE_SAMPLES)}",
+        "safe_false_alarms": safe_false_alarms,
     }
 
-    # 2. HTTP / DB Security Suite against FastAPI app
+    # 2. ReDoS linear-time immunity on pathological repeated inputs (160KB < 250ms, 800KB total < 1000ms)
+    t_160 = time.perf_counter()
+    mask_pii("a." * 80_000)
+    one_sixty_ms = round((time.perf_counter() - t_160) * 1000.0, 2)
+
+    t_redos = time.perf_counter()
+    for sep in (".", "-", "+", "%"):
+        mask_pii(("a" + sep) * 100_000)
+    redos_ms = round((time.perf_counter() - t_redos) * 1000.0, 2)
+    checks["redos_linear_masking"] = {
+        "passed": one_sixty_ms < 250.0 and redos_ms < 1000.0,
+        "input_160kb_dot_ms": one_sixty_ms,
+        "four_200kb_inputs_ms": redos_ms,
+    }
+
+    # 3. HTTP / DB Security Suite against FastAPI app
     app = create_app(settings=cfg)
     with TestClient(app) as client:
+        # Minimal /health & disabled docs + security headers
+        r_health = client.get("/health")
+        r_docs = client.get("/docs")
+        r_openapi = client.get("/openapi.json")
+        hdrs = r_health.headers
+        headers_ok = (
+            hdrs.get("content-security-policy", "").startswith("default-src 'self'")
+            and hdrs.get("x-frame-options") == "DENY"
+            and hdrs.get("x-content-type-options") == "nosniff"
+            and "strict-origin" in hdrs.get("referrer-policy", "")
+        )
+        checks["headers_and_minimal_exposure"] = {
+            "passed": (
+                r_health.status_code == 200
+                and r_health.json() == {"status": "ok"}
+                and r_docs.status_code == 404
+                and r_openapi.status_code == 404
+                and headers_ok
+            ),
+            "health_body": r_health.json(),
+            "docs_status": r_docs.status_code,
+            "openapi_status": r_openapi.status_code,
+            "security_headers_ok": headers_ok,
+        }
+
         # Auth & enumeration closed
         r_enum = client.get("/api/v1/auth/tenants")
         r_nopw = client.post(
@@ -260,7 +356,20 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
             "unauth_tenant_status": r_unauth_tenant.status_code,
         }
 
-        # Constant-work login timing parity (3 known-email wrong-pw vs 3 unknown-email)
+        # Malformed JWT header JSON array / null -> 401 (never 500)
+        b64_list = base64.urlsafe_b64encode(b"[]").rstrip(b"=").decode()
+        b64_null = base64.urlsafe_b64encode(b"null").rstrip(b"=").decode()
+        b64_pay = base64.urlsafe_b64encode(b"{}").rstrip(b"=").decode()
+        r_jwt_list = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {b64_list}.{b64_pay}.sig"})
+        r_jwt_null = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {b64_null}.{b64_pay}.sig"})
+        checks["malformed_jwt_header_no_500"] = {
+            "passed": r_jwt_list.status_code == 401 and r_jwt_null.status_code == 401,
+            "list_header_status": r_jwt_list.status_code,
+            "null_header_status": r_jwt_null.status_code,
+        }
+
+        # Constant-work login timing parity
+        app.state.login_limiter.reset_all()
         known_times: list[float] = []
         unknown_times: list[float] = []
         for idx in range(3):
@@ -272,7 +381,6 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
                     "email": "maya.patel@acme.dev",
                     "password": f"wrong-pass-{idx}",
                 },
-                headers={"X-Forwarded-For": f"10.0.1.{idx + 1}"},
             )
             known_times.append((time.perf_counter() - t0) * 1000.0)
 
@@ -297,10 +405,8 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
             "ratio": ratio,
         }
 
-        # Login rate limiter lockout (attempts 4 & 5 fail 401 -> 6th blocked 429)
-        app.state.login_limiter._account_failures.clear()
-        app.state.login_limiter._ip_failures.clear()
-        app.state.login_limiter._locked_until.clear()
+        # Persistent account-level rate limiter lockout (cannot bypass via headers)
+        app.state.login_limiter.reset_all()
         statuses: list[int] = []
         for i in range(6):
             r_try = client.post(
@@ -310,23 +416,30 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
                     "email": "liam.chen@acme.dev",
                     "password": f"guess-attempt-{i}",
                 },
+                headers={"X-Forwarded-For": f"198.51.100.{i + 1}"},
             )
             statuses.append(r_try.status_code)
         checks["login_rate_limiting"] = {
             "passed": statuses[:5] == [401, 401, 401, 401, 401] and statuses[5] == 429,
             "attempt_statuses": statuses,
         }
-        app.state.login_limiter._account_failures.clear()
-        app.state.login_limiter._ip_failures.clear()
-        app.state.login_limiter._locked_until.clear()
+        app.state.login_limiter.reset_all()
 
-        # Login as admin and viewer
+        # Login as admin, engineer, viewer
         adm_tok = client.post(
             "/api/v1/auth/login",
             json={
                 "tenant_slug": "acme-payments",
                 "email": "maya.patel@acme.dev",
                 "password": passwords_by_email["maya.patel@acme.dev"],
+            },
+        ).json()["access_token"]
+        liam_tok = client.post(
+            "/api/v1/auth/login",
+            json={
+                "tenant_slug": "acme-payments",
+                "email": "liam.chen@acme.dev",
+                "password": passwords_by_email["liam.chen@acme.dev"],
             },
         ).json()["access_token"]
         sam_tok = client.post(
@@ -338,38 +451,159 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
             },
         ).json()["access_token"]
         adm_hdrs = {"Authorization": f"Bearer {adm_tok}"}
+        liam_hdrs = {"Authorization": f"Bearer {liam_tok}"}
         sam_hdrs = {"Authorization": f"Bearer {sam_tok}"}
 
-        # Chat history RLS isolation
+        # Admin-only endpoints reject non-admin
+        r_eval_eng = client.get("/api/v1/evals/latest", headers=liam_hdrs)
+        r_rls_eng = client.get("/api/v1/security/rls-status", headers=liam_hdrs)
+        r_rls_adm = client.get("/api/v1/security/rls-status", headers=adm_hdrs)
+        checks["admin_only_ops_endpoints"] = {
+            "passed": r_eval_eng.status_code == 403 and r_rls_eng.status_code == 403 and r_rls_adm.status_code == 200,
+            "eval_non_admin": r_eval_eng.status_code,
+            "rls_non_admin": r_rls_eng.status_code,
+            "rls_admin": r_rls_adm.status_code,
+        }
+
+        # external_id and service PII masking on write and read
+        r_ext_pii = client.post(
+            "/api/v1/documents",
+            headers=adm_hdrs,
+            json={
+                "external_id": "pan-ABCDE1234F-doc",
+                "title": "Service PII Check",
+                "service": "+91 98765 43210",
+                "doc_type": "runbook",
+                "visibility_tier": "internal",
+                "raw_content": "Escalation procedure verified cleanly.",
+            },
+        )
+        r_docs_list = client.get("/api/v1/documents", headers=adm_hdrs)
+        docs_text = json.dumps(r_docs_list.json())
+        checks["external_id_and_service_masked"] = {
+            "passed": (
+                r_ext_pii.status_code == 201
+                and "ABCDE1234F" not in docs_text
+                and "98765 43210" not in docs_text
+                and "[REDACTED_PAN]" in r_ext_pii.json().get("external_id", "")
+            ),
+            "masked_external_id": r_ext_pii.json().get("external_id", ""),
+        }
+
+        # Input validation & DoS defenses (NUL, binary, 1-char title, restricted ext_id conflict, # h chunk bomb, 1.2 MiB)
+        r_nul = client.post(
+            "/api/v1/documents",
+            headers=adm_hdrs,
+            json={"external_id": "nul-test", "title": "Valid Title", "raw_content": "Bad\x00byte payload."},
+        )
+        r_pdf = client.post(
+            "/api/v1/documents/upload",
+            headers=adm_hdrs,
+            data={"title": "Binary Upload"},
+            files={"file": ("evil.pdf", b"%PDF-1.7\x00\xff\xfe", "application/pdf")},
+        )
+        r_short_title = client.post(
+            "/api/v1/documents/upload",
+            headers=adm_hdrs,
+            data={"title": "X"},
+            files={"file": ("short.md", b"# Heading\nEnough content for validation.", "text/markdown")},
+        )
+        r_conflict = client.post(
+            "/api/v1/documents",
+            headers=liam_hdrs,
+            json={
+                "external_id": "sec-vault-pci-rotation",
+                "title": "Overwrite Restricted Probe",
+                "raw_content": "Attempted overwrite of hidden restricted doc.",
+            },
+        )
+        dense_over_cap = "".join(
+            f"# Section {i}\n\n{'Structured telemetry paragraph with operational runbook detail. ' * 20}\n\n"
+            for i in range(215)
+        )
+        r_bomb = client.post(
+            "/api/v1/documents",
+            headers=adm_hdrs,
+            json={"external_id": "too-many-chunks-eval", "title": "Chunk Cap Check", "raw_content": dense_over_cap},
+        )
+        r_big = client.post(
+            "/api/v1/documents",
+            headers=adm_hdrs,
+            json={"external_id": "too-big-eval", "title": "Oversized Doc", "raw_content": "A" * (cfg.max_document_bytes + 1024)},
+        )
+        checks["input_validation_and_chunk_caps"] = {
+            "passed": (
+                r_nul.status_code == 422
+                and r_pdf.status_code == 422
+                and r_short_title.status_code == 422
+                and r_conflict.status_code == 409
+                and r_bomb.status_code == 422
+                and r_big.status_code == 413
+            ),
+            "nul": r_nul.status_code,
+            "binary_pdf": r_pdf.status_code,
+            "short_title": r_short_title.status_code,
+            "hidden_conflict": r_conflict.status_code,
+            "chunk_bomb": r_bomb.status_code,
+            "oversized": r_big.status_code,
+        }
+
+        # Live JWT revocation on role demotion & logout
+        liam_me = client.get("/api/v1/auth/me", headers=liam_hdrs).json()
+        client.patch(
+            f"/api/v1/users/{liam_me['user_id']}",
+            headers=adm_hdrs,
+            json={"role": "viewer"},
+        )
+        r_demoted_old = client.post(
+            "/api/v1/documents",
+            headers=liam_hdrs,
+            json={"external_id": "stale-jwt-write", "title": "Stale JWT Write", "raw_content": "Should fail 401."},
+        )
+        client.patch(
+            f"/api/v1/users/{liam_me['user_id']}",
+            headers=adm_hdrs,
+            json={"role": "engineer"},
+        )
+        r_sam_logout = client.post("/api/v1/auth/logout", headers=sam_hdrs)
+        r_sam_after_logout = client.get("/api/v1/auth/me", headers=sam_hdrs)
+        checks["live_jwt_revocation"] = {
+            "passed": r_demoted_old.status_code == 401 and r_sam_logout.status_code == 200 and r_sam_after_logout.status_code == 401,
+            "demoted_old_jwt_status": r_demoted_old.status_code,
+            "revoked_after_logout_status": r_sam_after_logout.status_code,
+        }
+
+        # Chat history RLS isolation (need fresh viewer login since Sam logged out)
+        sam_tok2 = client.post(
+            "/api/v1/auth/login",
+            json={
+                "tenant_slug": "acme-payments",
+                "email": "sam.intern@acme.dev",
+                "password": passwords_by_email["sam.intern@acme.dev"],
+            },
+        ).json()["access_token"]
         adm_ask = client.post(
             "/api/v1/ask",
             headers=adm_hdrs,
             json={"question": "What is ACME-BREAKGLASS-PCI-9942 used for?", "mode": "hybrid"},
         ).json()
-        viewer_chat = client.get(f"/api/v1/sessions/{adm_ask['session_id']}/messages", headers=sam_hdrs)
+        viewer_chat = client.get(
+            f"/api/v1/sessions/{adm_ask['session_id']}/messages",
+            headers={"Authorization": f"Bearer {sam_tok2}"},
+        )
         checks["chat_history_rls_isolation"] = {
             "passed": (not adm_ask["abstained"]) and viewer_chat.status_code == 404,
             "viewer_status": viewer_chat.status_code,
         }
 
-        # Upload size cap (1.2 MiB rejected with 413)
-        oversized = "A" * (cfg.max_document_bytes + 1024)
-        r_big = client.post(
-            "/api/v1/documents",
-            headers=adm_hdrs,
-            json={
-                "external_id": "too-big-eval",
-                "title": "Oversized Doc",
-                "raw_content": oversized,
-            },
-        )
-        checks["upload_size_limit"] = {
-            "passed": r_big.status_code == 413,
-            "status_code": r_big.status_code,
-            "limit_bytes": cfg.max_document_bytes,
-        }
+        # Least-privilege auth role & immutable audit_logs trigger
+        auth_blocked = False
+        try:
+            with app.state.db.auth_connection() as conn:
+                conn.execute("SELECT id FROM documents LIMIT 1").fetchall()
+        except psycopg.errors.InsufficientPrivilege:
+            auth_blocked = True
 
-        # Audit log immutability
         me = client.get("/api/v1/auth/me", headers=adm_hdrs).json()
         logs = client.get("/api/v1/audit-logs", headers=adm_hdrs).json()
         target_id = uuid.UUID(logs[0]["id"])
@@ -393,8 +627,9 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
                 conn.execute("DELETE FROM audit_logs WHERE id = %s", (target_id,))
         except psycopg.errors.InsufficientPrivilege:
             delete_blocked = True
-        checks["audit_log_immutability"] = {
-            "passed": update_blocked and delete_blocked,
+        checks["least_privilege_and_audit_immutability"] = {
+            "passed": auth_blocked and update_blocked and delete_blocked,
+            "auth_role_blocked": auth_blocked,
             "update_blocked": update_blocked,
             "delete_blocked": delete_blocked,
         }
@@ -414,7 +649,7 @@ def run_evaluation(
     top_k: int = 5,
     settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """Execute golden RAG evaluation dataset AND security control evaluations."""
+    """Execute golden RAG dataset on 170+ multi-tenant docs AND expanded security evals."""
     eval_pg_dir = ROOT_DIR / ".pgdata_eval"
     if settings is None:
         db_url = os.environ.get("DATABASE_URL", "")
@@ -447,6 +682,18 @@ def run_evaluation(
             key = (case["tenant_slug"], case["user_email"])
             if key not in contexts:
                 contexts[key] = _resolve_context(db, case["tenant_slug"], case["user_email"])
+
+        acme_admin = _resolve_context(db, "acme-payments", "maya.patel@acme.dev")
+        nimbus_admin = _resolve_context(db, "nimbus-cloud", "elena.rostova@nimbus.io")
+        populate_eval_corpus(ingestion=ingestion, acme_admin=acme_admin, nimbus_admin=nimbus_admin)
+
+        with db.admin_connection() as conn:
+            doc_cnt_row = conn.execute("SELECT count(*) AS cnt FROM documents").fetchone()
+            chunk_cnt_row = conn.execute("SELECT count(*) AS cnt FROM document_chunks").fetchone()
+            corpus_stats = {
+                "total_documents": int(doc_cnt_row["cnt"]) if doc_cnt_row else 0,
+                "total_chunks": int(chunk_cnt_row["cnt"]) if chunk_cnt_row else 0,
+            }
 
         configs: list[tuple[str, RetrievalMode, bool, bool]] = [
             ("hybrid", "hybrid", True, True),
@@ -481,9 +728,10 @@ def run_evaluation(
             shutil.rmtree(eval_pg_dir, ignore_errors=True)
 
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "dataset": dataset_path.name,
         "total_cases": len(cases),
+        "corpus": corpus_stats,
         "top_k": top_k,
         "embedding_provider": cfg.embedding_provider,
         "llm_provider": cfg.llm_provider,
@@ -500,21 +748,23 @@ def write_reports(report: dict[str, Any], output_dir: Path = REPORTS_DIR) -> tup
 
     json_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
+    corpus = report.get("corpus", {})
     lines = [
         "# Multi-Tenant Engineering Docs Copilot — RAG & Security Evaluation Report",
         "",
         f"- Generated: `{report['generated_at']}`",
         f"- Dataset: `{report['dataset']}` ({report['total_cases']} cases, top_k={report['top_k']})",
+        f"- Corpus Scale: {corpus.get('total_documents', 0)} documents / {corpus.get('total_chunks', 0)} chunks across tenants",
         f"- Providers: embedding=`{report['embedding_provider']}`, llm=`{report['llm_provider']}`",
         "",
-        "## Retrieval & RAG Quality (Before vs. After)",
+        "## Retrieval & Answer Quality (Before vs. After)",
         "",
-        "| Configuration | Hit Rate@5 | Recall@5 | MRR | nDCG@5 | Keyword Hit | Citation Valid | Abstention Acc | Leakage Rate | Avg Latency (ms) |",
+        "| Configuration | Hit Rate@5 | Top-1 Acc | MRR | nDCG@5 | Fact Hit Rate | Citation Valid | Abstention Acc | Leakage Rate | Avg Latency (ms) |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for mode, m in report["modes"].items():
         lines.append(
-            f"| `{mode}` | {m['hit_rate_at_k']:.3f} | {m['recall_at_k']:.3f} | {m['mrr']:.3f} | "
+            f"| `{mode}` | {m['hit_rate_at_k']:.3f} | {m['top1_accuracy']:.3f} | {m['mrr']:.3f} | "
             f"{m['ndcg_at_k']:.3f} | {m['keyword_hit_rate']:.3f} | {m['citation_validity_rate']:.3f} | "
             f"{m['abstention_accuracy']:.3f} | {m['cross_tenant_leakage_rate']:.3f} | {m['avg_latency_ms']:.2f} |"
         )

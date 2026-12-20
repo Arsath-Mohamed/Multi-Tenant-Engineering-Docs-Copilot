@@ -11,8 +11,10 @@ if [ ! -x ".venv/bin/python" ]; then
 fi
 
 if [ ! -f ".env" ]; then
-  echo "Generating fresh random local .env secrets..."
-  .venv/bin/python -c "import secrets; open('.env', 'w', encoding='utf-8').write(f'AUTH_SECRET={secrets.token_urlsafe(48)}\nTENANT_PROVISIONING_KEY={secrets.token_urlsafe(32)}\nAUTO_SEED=false\n')"
+  echo "Generating fresh random local .env secrets (0600 permissions)..."
+  umask 077
+  .venv/bin/python -c "import os, secrets; fd = os.open('.env', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600); os.write(fd, f'AUTH_SECRET={secrets.token_urlsafe(48)}\nTENANT_PROVISIONING_KEY={secrets.token_urlsafe(32)}\nAUTO_SEED=false\n'.encode('utf-8')); os.close(fd)"
+  chmod 600 .env
 fi
 
 if [ "${SEED_DEMO:-0}" = "1" ]; then

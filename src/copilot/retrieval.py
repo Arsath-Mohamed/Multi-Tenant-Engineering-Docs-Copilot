@@ -1,4 +1,4 @@
-"""PostgreSQL RLS-enforced hybrid search combining pgvector cosine + FTS + identifier boost + RRF."""
+"""PostgreSQL RLS-enforced hybrid search with named parameters and embedding-model isolation."""
 
 from __future__ import annotations
 
@@ -7,14 +7,13 @@ import time
 
 from pgvector import Vector
 
-from copilot.config import Settings
+from copilot.config import Settings, embedding_model_signature
 from copilot.db import DatabaseManager
 from copilot.embeddings import EmbeddingProvider
 from copilot.pii import mask_pii
 from copilot.schemas import DocType, RetrievalMode, RetrievedChunk
 from copilot.security import TenantContext
 
-# Detect exact engineering codes/tokens like ERR_IDEMPOTENCY_CONFLICT, HTTP-409, ADR-004, pgbouncer.ini
 _TECH_CODE_RE = re.compile(
     r"\b(?:[A-Z]{2,}[A-Z0-9_/-]*\d+[A-Z0-9_-]*|[A-Za-z0-9]+_[A-Za-z0-9_]+|[A-Za-z0-9]+-(?:cli|dlq|v\d+)|[A-Za-z0-9]+\.[A-Za-z0-9]{2,4})\b"
 )
@@ -64,6 +63,27 @@ class HybridRetriever:
         self.db = db
         self.embedder = embedder
         self.settings = settings
+        self.model_signature = embedding_model_signature(settings)
+        self._iterative_scan_checked = False
+        self._supports_iterative_scan = False
+
+    def _maybe_enable_iterative_scan(self, conn) -> None:
+        # Force pgvector shared library init so hnsw.* GUC settings are visible in pg_settings
+        conn.execute("SELECT '[0,0]'::vector(2)").fetchone()
+        if not self._iterative_scan_checked:
+            names = {
+                r["name"]
+                for r in conn.execute(
+                    "SELECT name FROM pg_settings WHERE name IN ('hnsw.iterative_scan', 'hnsw.ef_search')"
+                ).fetchall()
+            }
+            self._supports_iterative_scan = "hnsw.iterative_scan" in names
+            self._supports_ef_search = "hnsw.ef_search" in names
+            self._iterative_scan_checked = True
+        if self._supports_iterative_scan:
+            conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+        if getattr(self, "_supports_ef_search", False):
+            conn.execute("SET LOCAL hnsw.ef_search = 100")
 
     def search(
         self,
@@ -75,17 +95,12 @@ class HybridRetriever:
         doc_type: DocType | None = None,
         use_or_fallback: bool = True,
     ) -> tuple[list[RetrievedChunk], float]:
-        """Run RLS-enforced retrieval and return (chunks, latency_ms)."""
+        """Run RLS-enforced retrieval using named SQL parameters and model compatibility filter."""
         t0 = time.perf_counter()
         query_vec = Vector(self.embedder.embed_query(query))
         exact_codes = extract_exact_identifiers(query)
         or_tsquery = build_relaxed_or_tsquery(query) if use_or_fallback else ""
-        candidate_limit = max(top_k * 6, 36)
-        rrf_k = self.settings.hybrid_rrf_k
-        vec_weight = self.settings.hybrid_vector_weight
-        lex_weight = self.settings.hybrid_lexical_weight
-
-        # Build exact-code matching bonus expression using parameterized ILIKE patterns
+        candidate_limit = max(top_k * 5, 25)
         code_patterns = [f"%{code}%" for code in exact_codes]
 
         sql_query = """
@@ -105,45 +120,46 @@ class HybridRetriever:
                 c.fts
             FROM document_chunks c
             JOIN documents d ON d.id = c.document_id
-            WHERE (%s::text IS NULL OR c.service = %s::text)
-              AND (%s::text IS NULL OR c.doc_type = %s::text)
+            WHERE (%(service)s::text IS NULL OR c.service = %(service)s::text)
+              AND (%(doc_type)s::text IS NULL OR c.doc_type = %(doc_type)s::text)
+              AND c.embedding_model = %(embedding_model)s
         ),
         vector_candidates AS (
             SELECT
                 chunk_id,
-                GREATEST(0.0, 1.0 - (embedding <=> %s::vector)) AS vector_score,
-                ROW_NUMBER() OVER (ORDER BY embedding <=> %s::vector ASC) AS vector_rank
+                GREATEST(0.0, 1.0 - (embedding <=> %(query_vec)s::vector)) AS vector_score,
+                ROW_NUMBER() OVER (ORDER BY embedding <=> %(query_vec)s::vector ASC) AS vector_rank
             FROM scoped_chunks
-            ORDER BY embedding <=> %s::vector ASC
-            LIMIT %s
+            ORDER BY embedding <=> %(query_vec)s::vector ASC
+            LIMIT %(candidate_limit)s
         ),
         lexical_scored AS (
             SELECT
                 sc.chunk_id,
                 (
                     coalesce(
-                        ts_rank_cd(sc.fts, websearch_to_tsquery('english', %s), 32),
+                        ts_rank_cd('{0.1, 0.45, 0.65, 1.0}'::float4[], sc.fts, websearch_to_tsquery('english', %(query)s), 32),
                         0.0
                     )
                     + CASE
-                        WHEN %s <> ''
-                        THEN coalesce(ts_rank_cd(sc.fts, to_tsquery('english', %s), 32), 0.0) * 0.45
+                        WHEN %(or_tsquery)s <> ''
+                        THEN coalesce(ts_rank('{0.1, 0.45, 0.65, 1.0}'::float4[], sc.fts, to_tsquery('english', %(or_tsquery)s), 1), 0.0) * 0.65
                         ELSE 0.0
                     END
                     + CASE
-                        WHEN cardinality(%s::text[]) > 0
-                         AND (sc.content ILIKE ANY (%s::text[]) OR sc.title ILIKE ANY (%s::text[]))
+                        WHEN cardinality(%(code_patterns)s::text[]) > 0
+                         AND (sc.content ILIKE ANY (%(code_patterns)s::text[]) OR sc.title ILIKE ANY (%(code_patterns)s::text[]))
                         THEN 0.85
                         ELSE 0.0
                     END
-                    + GREATEST(word_similarity(%s, sc.title || ' ' || sc.section_path), 0.0) * 0.25
+                    + GREATEST(word_similarity(%(query)s, sc.title || ' ' || sc.section_path || ' ' || left(sc.content, 240)), 0.0) * 0.25
                 ) AS lexical_score
             FROM scoped_chunks sc
             WHERE (
-                sc.fts @@ websearch_to_tsquery('english', %s)
-                OR (%s <> '' AND sc.fts @@ to_tsquery('english', %s))
-                OR (cardinality(%s::text[]) > 0 AND (sc.content ILIKE ANY (%s::text[]) OR sc.title ILIKE ANY (%s::text[])))
-                OR word_similarity(%s, sc.title || ' ' || sc.section_path) > 0.28
+                sc.fts @@ websearch_to_tsquery('english', %(query)s)
+                OR (%(or_tsquery)s <> '' AND sc.fts @@ to_tsquery('english', %(or_tsquery)s))
+                OR (cardinality(%(code_patterns)s::text[]) > 0 AND (sc.content ILIKE ANY (%(code_patterns)s::text[]) OR sc.title ILIKE ANY (%(code_patterns)s::text[])))
+                OR word_similarity(%(query)s, sc.title || ' ' || sc.section_path || ' ' || left(sc.content, 240)) > 0.26
             )
         ),
         lexical_candidates AS (
@@ -154,7 +170,7 @@ class HybridRetriever:
             FROM lexical_scored
             WHERE lexical_score > 0.0
             ORDER BY lexical_score DESC
-            LIMIT %s
+            LIMIT %(candidate_limit)s
         ),
         combined AS (
             SELECT
@@ -164,8 +180,10 @@ class HybridRetriever:
                 v.vector_rank,
                 l.lexical_rank,
                 (
-                    CASE WHEN v.vector_rank IS NOT NULL THEN (%s::float8 / (%s::float8 + v.vector_rank)) ELSE 0.0 END
-                    + CASE WHEN l.lexical_rank IS NOT NULL THEN (%s::float8 / (%s::float8 + l.lexical_rank)) ELSE 0.0 END
+                    CASE WHEN v.vector_rank IS NOT NULL THEN (%(vec_weight)s::float8 / (%(rrf_k)s::float8 + v.vector_rank)) ELSE 0.0 END
+                    + CASE WHEN l.lexical_rank IS NOT NULL THEN (%(lex_weight)s::float8 / (%(rrf_k)s::float8 + l.lexical_rank)) ELSE 0.0 END
+                    + COALESCE(v.vector_score, 0.0) * 0.06
+                    + LEAST(COALESCE(l.lexical_score, 0.0), 1.0) * 0.12
                 ) AS rrf_score
             FROM vector_candidates v
             FULL OUTER JOIN lexical_candidates l ON v.chunk_id = l.chunk_id
@@ -189,57 +207,38 @@ class HybridRetriever:
         FROM combined cb
         JOIN scoped_chunks sc ON sc.chunk_id = cb.chunk_id
         WHERE (
-            (%s = 'hybrid')
-            OR (%s = 'vector' AND cb.vector_rank IS NOT NULL)
-            OR (%s = 'lexical' AND cb.lexical_rank IS NOT NULL)
+            (%(mode)s = 'hybrid')
+            OR (%(mode)s = 'vector' AND cb.vector_rank IS NOT NULL)
+            OR (%(mode)s = 'lexical' AND cb.lexical_rank IS NOT NULL)
         )
         ORDER BY
             CASE
-                WHEN %s = 'vector' THEN cb.vector_score
-                WHEN %s = 'lexical' THEN cb.lexical_score
+                WHEN %(mode)s = 'vector' THEN cb.vector_score
+                WHEN %(mode)s = 'lexical' THEN cb.lexical_score
                 ELSE cb.rrf_score
             END DESC,
             cb.vector_score DESC
-        LIMIT %s
+        LIMIT %(top_k)s
         """
 
-        params = (
-            service,
-            service,
-            doc_type,
-            doc_type,
-            query_vec,
-            query_vec,
-            query_vec,
-            candidate_limit,
-            query,
-            or_tsquery,
-            or_tsquery,
-            code_patterns,
-            code_patterns,
-            code_patterns,
-            query,
-            query,
-            or_tsquery,
-            or_tsquery,
-            code_patterns,
-            code_patterns,
-            code_patterns,
-            query,
-            candidate_limit,
-            vec_weight,
-            rrf_k,
-            lex_weight,
-            rrf_k,
-            mode,
-            mode,
-            mode,
-            mode,
-            mode,
-            top_k,
-        )
+        params = {
+            "service": service,
+            "doc_type": doc_type,
+            "embedding_model": self.model_signature,
+            "query_vec": query_vec,
+            "candidate_limit": candidate_limit,
+            "query": query,
+            "or_tsquery": or_tsquery,
+            "code_patterns": code_patterns,
+            "vec_weight": self.settings.hybrid_vector_weight,
+            "lex_weight": self.settings.hybrid_lexical_weight,
+            "rrf_k": self.settings.hybrid_rrf_k,
+            "mode": mode,
+            "top_k": top_k,
+        }
 
         with self.db.tenant_connection(ctx) as conn:
+            self._maybe_enable_iterative_scan(conn)
             rows = conn.execute(sql_query, params).fetchall()
 
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -247,10 +246,10 @@ class HybridRetriever:
             RetrievedChunk(
                 chunk_id=r["chunk_id"],
                 document_id=r["document_id"],
-                external_id=r["external_id"],
+                external_id=mask_pii(r["external_id"]).text,
                 title=mask_pii(r["title"]).text,
                 section_path=mask_pii(r["section_path"]).text,
-                service=r["service"],
+                service=mask_pii(r["service"]).text,
                 doc_type=r["doc_type"],
                 visibility_tier=r["visibility_tier"],
                 chunk_index=int(r["chunk_index"]),

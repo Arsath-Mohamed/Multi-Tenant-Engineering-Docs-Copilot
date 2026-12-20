@@ -20,6 +20,11 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=256)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=8, max_length=256)
+    new_password: str = Field(..., min_length=10, max_length=256)
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -57,11 +62,18 @@ class CreateUserRequest(BaseModel):
     password: str = Field(..., min_length=10, max_length=256)
 
 
+class UpdateUserRequest(BaseModel):
+    role: UserRole | None = None
+    is_active: bool | None = None
+
+
 class UserSummary(BaseModel):
     id: UUID
     email: str
     display_name: str
     role: UserRole
+    is_active: bool
+    token_version: int
     created_at: datetime
 
 

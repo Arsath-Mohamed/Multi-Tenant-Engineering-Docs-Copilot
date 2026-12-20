@@ -1,8 +1,13 @@
--- 001_init.sql: Core schema for Multi-Tenant Engineering Docs Copilot
--- Requires PostgreSQL 15+ with pgvector and pg_trgm extensions.
+-- 001_init.sql: Base schema for Multi-Tenant Engineering Docs Copilot
+-- Safe on both fresh installs and pre-existing v1 schemas (upgraded via 002_migrations.sql).
 
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version TEXT PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS tenants (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -18,7 +23,9 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT NOT NULL,
     display_name TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('admin', 'engineer', 'viewer')),
-    password_hash TEXT NOT NULL,
+    password_hash TEXT NOT NULL DEFAULT '',
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    token_version INTEGER NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (tenant_id, email)
 );
@@ -38,6 +45,7 @@ CREATE TABLE IF NOT EXISTS documents (
     raw_content TEXT NOT NULL,
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     chunk_count INTEGER NOT NULL DEFAULT 0,
+    embedding_model TEXT NOT NULL DEFAULT 'local:technical-v1:384',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (tenant_id, external_id)
@@ -58,6 +66,8 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     token_count INTEGER NOT NULL DEFAULT 0,
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     embedding vector(384) NOT NULL,
+    embedding_model TEXT NOT NULL DEFAULT 'local:technical-v1:384',
+    embedding_dim INTEGER NOT NULL DEFAULT 384,
     fts tsvector GENERATED ALWAYS AS (
         setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
         setweight(to_tsvector('english', coalesce(section_path, '')), 'A') ||
@@ -67,14 +77,6 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (document_id, chunk_index)
 );
-
-CREATE INDEX IF NOT EXISTS idx_users_tenant ON users (tenant_id);
-CREATE INDEX IF NOT EXISTS idx_documents_tenant_filters ON documents (tenant_id, service, doc_type, visibility_tier);
-CREATE INDEX IF NOT EXISTS idx_chunks_tenant_doc ON document_chunks (tenant_id, document_id);
-CREATE INDEX IF NOT EXISTS idx_chunks_tenant_filters ON document_chunks (tenant_id, visibility_tier, service, doc_type);
-CREATE INDEX IF NOT EXISTS idx_chunks_fts ON document_chunks USING GIN (fts);
-CREATE INDEX IF NOT EXISTS idx_chunks_embedding_hnsw ON document_chunks USING hnsw (embedding vector_cosine_ops);
-CREATE INDEX IF NOT EXISTS idx_chunks_content_trgm ON document_chunks USING GIN (content gin_trgm_ops);
 
 CREATE TABLE IF NOT EXISTS chat_sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -102,9 +104,6 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_chat_sessions_tenant_user ON chat_sessions (tenant_id, user_id, updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages (tenant_id, user_id, session_id, created_at);
-
 CREATE TABLE IF NOT EXISTS audit_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -118,8 +117,6 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_audit_logs_tenant_time ON audit_logs (tenant_id, created_at DESC);
-
 CREATE TABLE IF NOT EXISTS eval_runs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -130,4 +127,18 @@ CREATE TABLE IF NOT EXISTS eval_runs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_eval_runs_tenant_time ON eval_runs (tenant_id, created_at DESC);
+-- Operational auth tables (strictly non-document data, managed via copilot_auth role)
+CREATE TABLE IF NOT EXISTS login_attempts (
+    key_hash TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    fail_count INTEGER NOT NULL DEFAULT 0,
+    window_start TIMESTAMPTZ NOT NULL DEFAULT now(),
+    locked_until TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    jti UUID PRIMARY KEY,
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

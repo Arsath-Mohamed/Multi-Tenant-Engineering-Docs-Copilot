@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import difflib
 import json
+import logging
+import math
 import re
 import time
 import uuid
 
 from copilot.config import Settings
 from copilot.db import DatabaseManager
+from copilot.embeddings import SYNONYM_MAP, stem_token
 from copilot.pii import mask_pii
 from copilot.retrieval import HybridRetriever, extract_exact_identifiers
 from copilot.schemas import AskRequest, AskResponse, Citation, RetrievedChunk
 from copilot.security import TenantContext, VisibilityTier
+
+logger = logging.getLogger(__name__)
 
 _CITE_TAG_RE = re.compile(r"\[S(\d+)\]")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -48,6 +54,13 @@ _STOPWORDS = frozenset(
         "about",
         "our",
         "your",
+        "tell",
+        "show",
+        "explain",
+        "please",
+        "after",
+        "before",
+        "during",
     }
 )
 
@@ -68,6 +81,57 @@ def verify_citations(answer: str, num_sources: int) -> bool:
     return all(1 <= r <= num_sources for r in refs)
 
 
+def _normalized_stems_and_concepts(text: str) -> tuple[set[str], set[str]]:
+    stems: set[str] = set()
+    concepts: set[str] = set()
+    for w in _WORD_RE.findall(text.lower()):
+        if len(w) < 3 or w in _STOPWORDS:
+            continue
+        st = stem_token(w)
+        stems.add(st)
+        if st in SYNONYM_MAP:
+            concepts.add(SYNONYM_MAP[st])
+        elif w in SYNONYM_MAP:
+            concepts.add(SYNONYM_MAP[w])
+    return stems, concepts
+
+
+_NON_ENTITY_PROPER = frozenset(
+    {
+        "http", "https", "json", "rest", "grpc", "sql", "yaml", "toml",
+        "payments", "cloud", "global", "database", "black", "friday",
+        "mobile", "sdk", "api", "rpo", "rto",
+    }
+)
+
+
+def _extract_named_entities(question: str, tenant_slug: str = "") -> list[str]:
+    """Extract mid-question capitalized technical entities (e.g. Redis, Stripe, Aurora, PCIe)."""
+    tenant_parts = {p.lower() for p in tenant_slug.replace("-", " ").split() if len(p) >= 3}
+    entities: list[str] = []
+    tokens = question.split()
+    for idx, raw_tok in enumerate(tokens):
+        cleaned = raw_tok.strip(".,:;!?()[]{}\"'`")
+        if idx == 0 or len(cleaned) < 4:
+            continue
+        low = cleaned.lower()
+        if low in tenant_parts or low in _NON_ENTITY_PROPER:
+            continue
+        if cleaned[0].isupper() and any(c.islower() for c in cleaned[1:]) or cleaned.isupper() and any(c.isdigit() for c in cleaned):
+            entities.append(low)
+    return entities
+
+
+def _stem_matches_vocab(word: str, stem: str, doc_stems: set[str], doc_text_low: str) -> bool:
+    if stem in doc_stems or word in doc_text_low:
+        return True
+    if len(word) >= 6:
+        for cand in doc_stems:
+            if abs(len(cand) - len(stem)) <= 2 and difflib.SequenceMatcher(None, stem, cand).ratio() >= 0.82:
+                return True
+    return False
+
+
 class CopilotRAGService:
     """Coordinates hybrid retrieval, grounded synthesis, PII redaction, and audit logging."""
 
@@ -76,10 +140,113 @@ class CopilotRAGService:
         db: DatabaseManager,
         retriever: HybridRetriever,
         settings: Settings,
+        gemini_client=None,
     ) -> None:
         self.db = db
         self.retriever = retriever
         self.settings = settings
+        self._gemini_client = gemini_client
+
+    def _find_grounded_doc_id(
+        self,
+        question: str,
+        chunks: list[RetrievedChunk],
+        mode: str,
+        enforce_identifier_gate: bool = True,
+        tenant_slug: str = "",
+    ) -> uuid.UUID | None:
+        if not chunks:
+            return None
+
+        top_vec = max(c.vector_score for c in chunks)
+        top_lex = max(c.lexical_score for c in chunks)
+
+        if mode == "vector":
+            if top_vec < self.settings.min_vector_similarity:
+                return None
+        elif mode == "lexical":
+            if top_lex < 0.04:
+                return None
+        elif top_vec < self.settings.min_vector_similarity and top_lex < 0.04:
+            return None
+
+        exact_codes = [c.lower() for c in extract_exact_identifiers(question)]
+        combined_text = " ".join(
+            f"{c.title} {c.section_path} {c.service} {c.content}".lower() for c in chunks[:3]
+        )
+
+        if enforce_identifier_gate and exact_codes:
+            for ch in chunks[:4]:
+                ch_text = f"{ch.title} {ch.section_path} {ch.service} {ch.content}".lower()
+                if any(code in ch_text for code in exact_codes):
+                    return ch.document_id
+            return None
+
+        tenant_parts = {p.lower() for p in tenant_slug.replace("-", " ").split() if len(p) >= 3}
+        q_words = [
+            w
+            for w in _WORD_RE.findall(question.lower())
+            if len(w) >= 3 and w not in _STOPWORDS and w not in tenant_parts
+        ]
+        if not q_words:
+            return chunks[0].document_id if top_vec >= self.settings.min_vector_similarity else None
+
+        if not enforce_identifier_gate:
+            raw_overlap = sum(1 for tok in set(q_words) if tok in combined_text)
+            if raw_overlap >= 1 and (
+                top_vec >= self.settings.min_vector_similarity or top_lex >= 0.05
+            ):
+                return chunks[0].document_id
+            return None
+
+        named_entities = _extract_named_entities(question, tenant_slug=tenant_slug)
+
+        seen_docs: list[uuid.UUID] = []
+        for ch in chunks[:5]:
+            if ch.document_id not in seen_docs:
+                seen_docs.append(ch.document_id)
+
+        required = min(3, max(2, math.ceil(0.35 * len(q_words)))) if len(q_words) >= 3 else 1
+        min_literal = 2 if len(q_words) >= 5 else 1
+
+        for doc_id in seen_docs[:4]:
+            doc_chunks = [c for c in chunks[:6] if c.document_id == doc_id]
+            lead = doc_chunks[0]
+            if mode == "vector" and lead.vector_score < self.settings.min_vector_similarity:
+                continue
+            if mode == "lexical" and lead.lexical_score < 0.04:
+                continue
+            same_doc_text = " ".join(
+                f"{lead.title} {lead.service} {c.section_path} {c.content}" for c in doc_chunks
+            )
+            same_doc_low = same_doc_text.lower()
+            same_doc_stems, same_doc_concepts = _normalized_stems_and_concepts(same_doc_text)
+
+            # Enforce proper-noun subject grounding (prevents e.g. HSM rotation answering Redis rotation)
+            if named_entities and not all(
+                _stem_matches_vocab(ent, stem_token(ent), same_doc_stems, same_doc_low)
+                or (
+                    (SYNONYM_MAP.get(stem_token(ent)) or SYNONYM_MAP.get(ent)) in same_doc_concepts
+                )
+                for ent in named_entities
+            ):
+                continue
+
+            matched_tokens = 0
+            literal_matches = 0
+            for w in q_words:
+                st = stem_token(w)
+                concept = SYNONYM_MAP.get(st) or SYNONYM_MAP.get(w)
+                if _stem_matches_vocab(w, st, same_doc_stems, same_doc_low):
+                    matched_tokens += 1
+                    literal_matches += 1
+                elif concept and concept in same_doc_concepts:
+                    matched_tokens += 1
+
+            if matched_tokens >= required and literal_matches >= min_literal:
+                return doc_id
+
+        return None
 
     def _has_sufficient_evidence(
         self,
@@ -87,73 +254,56 @@ class CopilotRAGService:
         chunks: list[RetrievedChunk],
         mode: str,
         enforce_identifier_gate: bool = True,
+        tenant_slug: str = "",
     ) -> bool:
-        if not chunks:
-            return False
-
-        top_vec = max(c.vector_score for c in chunks)
-        top_lex = max(c.lexical_score for c in chunks)
-
-        if mode == "vector":
-            if top_vec < self.settings.min_vector_similarity:
-                return False
-        elif mode == "lexical":
-            if top_lex < 0.04:
-                return False
-        else:
-            if top_vec < self.settings.min_vector_similarity and top_lex < 0.04:
-                return False
-
-        q_tokens = {
-            w for w in _WORD_RE.findall(question.lower()) if len(w) >= 3 and w not in _STOPWORDS
-        }
-        exact_codes = [c.lower() for c in extract_exact_identifiers(question)]
-        combined_text = " ".join(
-            f"{c.title} {c.section_path} {c.service} {c.content}".lower() for c in chunks[:3]
-        )
-
-        if enforce_identifier_gate and exact_codes:
-            return any(code in combined_text for code in exact_codes)
-
-        if not q_tokens:
-            return top_vec >= self.settings.min_vector_similarity
-
-        overlap = sum(1 for tok in q_tokens if tok in combined_text)
-        min_overlap = (2 if len(q_tokens) >= 4 else 1) if enforce_identifier_gate else 1
-        return overlap >= min_overlap and (
-            top_vec >= self.settings.min_vector_similarity or top_lex >= 0.05
+        return (
+            self._find_grounded_doc_id(
+                question=question,
+                chunks=chunks,
+                mode=mode,
+                enforce_identifier_gate=enforce_identifier_gate,
+                tenant_slug=tenant_slug,
+            )
+            is not None
         )
 
     def _synthesize_extractive(self, question: str, chunks: list[RetrievedChunk]) -> str:
-        """Deterministic, strictly grounded extractive synthesis with verified [Sk] citations."""
-        q_tokens = {
-            w for w in _WORD_RE.findall(question.lower()) if len(w) >= 3 and w not in _STOPWORDS
-        }
+        """Deterministic, strictly grounded extractive synthesis with stem/concept scoring."""
+        q_stems, q_concepts = _normalized_stems_and_concepts(question)
         exact_codes = [c.lower() for c in extract_exact_identifiers(question)]
+        primary_doc_id = chunks[0].document_id
 
         scored_lines: list[tuple[float, int, str]] = []
         seen_lines: set[str] = set()
 
-        for idx, chunk in enumerate(chunks[:4], start=1):
-            base_boost = max(0.0, 1.2 - (idx - 1) * 0.25)
+        for idx, chunk in enumerate(chunks[:5], start=1):
+            is_primary_doc = chunk.document_id == primary_doc_id
+            base_boost = 1.1 if is_primary_doc else max(0.0, 0.7 - (idx - 1) * 0.2)
             raw_parts = _SENTENCE_SPLIT_RE.split(chunk.content)
-            for part in raw_parts:
-                line = part.strip(" \t\r\n-*>#")
+            for raw_part in raw_parts:
+                stripped_raw = raw_part.strip()
+                if stripped_raw.startswith("#") or stripped_raw.startswith("```"):
+                    continue
+                line = stripped_raw.strip(" \t\r\n-*>")
                 line = line.replace("**", "").strip()
                 if line.count("`") % 2 == 1:
                     line = line.replace("`", "")
-                if len(line) < 12 or line.startswith("```"):
+                if len(line) < 12:
                     continue
                 norm = line.lower()
                 if norm in seen_lines:
                     continue
                 seen_lines.add(norm)
 
-                tok_hits = sum(1 for tok in q_tokens if tok in norm)
-                code_hits = sum(2 for code in exact_codes if code in norm)
-                if idx > 1 and tok_hits == 0 and code_hits == 0:
+                line_stems, line_concepts = _normalized_stems_and_concepts(line)
+                stem_hits = len(q_stems & line_stems)
+                concept_hits = len(q_concepts & line_concepts)
+                code_hits = sum(1 for code in exact_codes if code in norm)
+
+                if not is_primary_doc and stem_hits == 0 and code_hits == 0:
                     continue
-                score = base_boost + tok_hits * 1.1 + code_hits * 2.0
+
+                score = base_boost + stem_hits * 1.4 + concept_hits * 0.9 + code_hits * 2.5
                 if len(line) > 260:
                     line = line[:257].rstrip() + "..."
                 scored_lines.append((score, idx, line))
@@ -175,10 +325,13 @@ class CopilotRAGService:
         return header + "\n" + "\n".join(bullets)
 
     def _synthesize_gemini(self, question: str, chunks: list[RetrievedChunk]) -> tuple[str, str]:
-        """Generate a grounded answer using Gemini Interactions API."""
+        """Generate a grounded answer using Gemini Interactions API with timeout & logging."""
         from google import genai
 
-        client = genai.Client(api_key=self.settings.gemini_api_key)
+        client = self._gemini_client or genai.Client(
+            api_key=self.settings.gemini_api_key,
+            http_options={"timeout": 25_000},
+        )
         context_blocks = []
         for idx, chunk in enumerate(chunks, start=1):
             context_blocks.append(
@@ -237,17 +390,18 @@ class CopilotRAGService:
             use_or_fallback=use_or_fallback,
         )
 
-        sufficient = self._has_sufficient_evidence(
+        grounded_doc_id = self._find_grounded_doc_id(
             req.question,
             chunks,
             req.mode,
             enforce_identifier_gate=enforce_identifier_gate,
+            tenant_slug=ctx.tenant_slug,
         )
         abstained = False
-        model_used = "extractive-grounded-v1"
+        model_used = "extractive-grounded-v2"
         turn_tier: VisibilityTier = "public"
 
-        if not sufficient:
+        if grounded_doc_id is None:
             abstained = True
             answer = (
                 "I cannot answer this from the engineering documentation available to your "
@@ -257,6 +411,7 @@ class CopilotRAGService:
             citations: list[Citation] = []
             citations_valid = True
         else:
+            chunks = sorted(chunks, key=lambda c: 0 if c.document_id == grounded_doc_id else 1)
             turn_tier = _highest_tier(chunks)
             citations = [
                 Citation(
@@ -276,7 +431,9 @@ class CopilotRAGService:
                 for idx, c in enumerate(chunks, start=1)
             ]
 
-            if self.settings.llm_provider == "gemini" and self.settings.gemini_api_key:
+            if self.settings.llm_provider == "gemini" and (
+                self.settings.gemini_api_key or self._gemini_client is not None
+            ):
                 try:
                     answer, model_used = self._synthesize_gemini(safe_question, chunks)
                     if answer.startswith("INSUFFICIENT_EVIDENCE:"):
@@ -285,12 +442,16 @@ class CopilotRAGService:
                         citations_valid = True
                         turn_tier = "public"
                     elif not verify_citations(answer, len(citations)):
+                        logger.warning(
+                            "Gemini response omitted valid inline citations; using grounded extractive fallback"
+                        )
                         answer = self._synthesize_extractive(safe_question, chunks)
                         model_used = "extractive-grounded-fallback"
                         citations_valid = verify_citations(answer, len(citations))
                     else:
                         citations_valid = True
-                except Exception:
+                except Exception as exc:
+                    logger.warning("Gemini synthesis failed (%s): %s", type(exc).__name__, exc)
                     answer = self._synthesize_extractive(safe_question, chunks)
                     model_used = "extractive-grounded-fallback"
                     citations_valid = verify_citations(answer, len(citations))
@@ -375,7 +536,9 @@ class CopilotRAGService:
             )
             conn.execute(
                 """
-                INSERT INTO audit_logs (tenant_id, user_id, user_role, action, resource_type, resource_id, status, details)
+                INSERT INTO audit_logs (
+                    tenant_id, user_id, user_role, action, resource_type, resource_id, status, details
+                )
                 VALUES (%s, %s, %s, 'copilot_ask', 'chat_session', %s, %s, %s::jsonb)
                 """,
                 (

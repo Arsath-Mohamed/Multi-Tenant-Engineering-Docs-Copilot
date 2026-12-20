@@ -14,7 +14,9 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) {
 
 if (-not (Test-Path ".env")) {
     Write-Host "Generating fresh random local .env secrets..."
-    .\.venv\Scripts\python.exe -c "import secrets; open('.env', 'w', encoding='utf-8').write(f'AUTH_SECRET={secrets.token_urlsafe(48)}\nTENANT_PROVISIONING_KEY={secrets.token_urlsafe(32)}\nAUTO_SEED=false\n')"
+    .\.venv\Scripts\python.exe -c "import os, secrets; fd = os.open('.env', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600); os.write(fd, f'AUTH_SECRET={secrets.token_urlsafe(48)}\nTENANT_PROVISIONING_KEY={secrets.token_urlsafe(32)}\nAUTO_SEED=false\n'.encode('utf-8')); os.close(fd)"
+    $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    icacls .env /inheritance:r /grant:r "${currentUser}:F" | Out-Null
 }
 
 if ($SeedDemo) {

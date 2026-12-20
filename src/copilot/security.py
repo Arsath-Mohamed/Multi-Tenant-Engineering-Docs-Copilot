@@ -1,4 +1,4 @@
-"""Password hashing (PBKDF2-SHA256), constant-work verification, rate limiting, and JWT auth."""
+"""Password hashing (PBKDF2-SHA256), constant-work verification, DB-backed rate limiter, and live-checked JWT auth."""
 
 from __future__ import annotations
 
@@ -8,16 +8,19 @@ import hmac
 import json
 import os
 import secrets
-import threading
 import time
-from collections import deque
+import uuid
 from dataclasses import dataclass
-from typing import Literal
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, status
 
 from copilot.config import Settings, get_settings
+
+if TYPE_CHECKING:
+    from copilot.db import DatabaseManager
 
 UserRole = Literal["admin", "engineer", "viewer"]
 VisibilityTier = Literal["public", "internal", "restricted"]
@@ -27,7 +30,7 @@ _PBKDF2_ITERATIONS = 600_000
 
 @dataclass(frozen=True, slots=True)
 class TenantContext:
-    """Verified identity & tenant scope extracted from bearer token."""
+    """Verified identity & tenant scope confirmed against both JWT and live PostgreSQL state."""
 
     tenant_id: UUID
     tenant_slug: str
@@ -35,6 +38,9 @@ class TenantContext:
     email: str
     display_name: str
     role: UserRole
+    jti: UUID | None = None
+    token_version: int = 1
+    expires_at: int = 0
 
 
 def hash_password(password: str) -> str:
@@ -71,76 +77,140 @@ def verify_password_constant_work(password: str, stored_hash: str | None) -> boo
     return bool(stored_hash) and matched
 
 
-class LoginRateLimiter:
-    """Thread-safe sliding-window login rate limiter and temporary account/IP lockout."""
+class PostgresLoginRateLimiter:
+    """Bounded, DB-persisted sliding-window rate limiter keyed per account and per client IP."""
 
     def __init__(
         self,
+        db: DatabaseManager,
         max_attempts: int = 5,
-        ip_max_attempts: int = 20,
+        ip_max_attempts: int = 50,
         window_seconds: int = 300,
         lockout_seconds: int = 300,
+        max_entries: int = 10_000,
     ) -> None:
+        self.db = db
         self.max_attempts = max_attempts
         self.ip_max_attempts = ip_max_attempts
         self.window_seconds = window_seconds
         self.lockout_seconds = lockout_seconds
-        self._lock = threading.Lock()
-        self._account_failures: dict[str, deque[float]] = {}
-        self._ip_failures: dict[str, deque[float]] = {}
-        self._locked_until: dict[str, float] = {}
+        self.max_entries = max_entries
 
     @staticmethod
-    def _account_key(client_ip: str, tenant_slug: str, email: str) -> str:
-        return f"acct:{client_ip}:{tenant_slug.lower()}:{email.lower()}"
+    def _hash_key(raw_key: str) -> str:
+        return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
-    @staticmethod
-    def _ip_key(client_ip: str) -> str:
-        return f"ip:{client_ip}"
+    @classmethod
+    def _account_key(cls, tenant_slug: str, email: str) -> str:
+        return cls._hash_key(f"acct:{tenant_slug.lower()}:{email.lower()}")
 
-    def _prune(self, bucket: deque[float], now: float) -> None:
-        cutoff = now - self.window_seconds
-        while bucket and bucket[0] < cutoff:
-            bucket.popleft()
+    @classmethod
+    def _ip_key(cls, client_ip: str) -> str:
+        return cls._hash_key(f"ip:{client_ip}")
 
     def check_allowed(self, client_ip: str, tenant_slug: str, email: str) -> int | None:
-        """Return Retry-After seconds if blocked, else None."""
-        now = time.monotonic()
-        acct_key = self._account_key(client_ip, tenant_slug, email)
+        """Return Retry-After seconds if account or IP is currently locked out, else None."""
+        acct_key = self._account_key(tenant_slug, email)
         ip_key = self._ip_key(client_ip)
-        with self._lock:
-            for key in (acct_key, ip_key):
-                until = self._locked_until.get(key)
-                if until is not None:
-                    if now < until:
-                        return max(1, int(until - now) + 1)
-                    self._locked_until.pop(key, None)
-        return None
+        now = datetime.now(UTC)
+        with self.db.auth_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT key_hash, locked_until
+                FROM login_attempts
+                WHERE key_hash = ANY(%s)
+                  AND locked_until IS NOT NULL
+                  AND locked_until > %s
+                """,
+                ([acct_key, ip_key], now),
+            ).fetchall()
+        if not rows:
+            return None
+        max_until = max(r["locked_until"] for r in rows)
+        delta = int((max_until - now).total_seconds()) + 1
+        return max(1, delta)
+
+    def _upsert_failure(
+        self,
+        conn,
+        key_hash: str,
+        scope: str,
+        limit: int,
+        now: datetime,
+    ) -> None:
+        row = conn.execute(
+            """
+            SELECT fail_count, window_start
+            FROM login_attempts
+            WHERE key_hash = %s
+            FOR UPDATE
+            """,
+            (key_hash,),
+        ).fetchone()
+        window_cutoff = now - timedelta(seconds=self.window_seconds)
+        if row is None or row["window_start"] < window_cutoff:
+            new_count = 1
+            window_start = now
+        else:
+            new_count = int(row["fail_count"]) + 1
+            window_start = row["window_start"]
+
+        locked_until = (
+            now + timedelta(seconds=self.lockout_seconds) if new_count >= limit else None
+        )
+        conn.execute(
+            """
+            INSERT INTO login_attempts (key_hash, scope, fail_count, window_start, locked_until, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (key_hash) DO UPDATE SET
+                fail_count = EXCLUDED.fail_count,
+                window_start = EXCLUDED.window_start,
+                locked_until = EXCLUDED.locked_until,
+                updated_at = EXCLUDED.updated_at
+            """,
+            (key_hash, scope, new_count, window_start, locked_until, now),
+        )
+
+    def _prune_bounded(self, conn, now: datetime) -> None:
+        stale_cutoff = now - timedelta(seconds=max(self.window_seconds, self.lockout_seconds) * 2)
+        conn.execute(
+            "DELETE FROM login_attempts WHERE updated_at < %s",
+            (stale_cutoff,),
+        )
+        cnt_row = conn.execute("SELECT count(*) AS cnt FROM login_attempts").fetchone()
+        cnt = int(cnt_row["cnt"]) if cnt_row else 0
+        if cnt > self.max_entries:
+            overflow = cnt - self.max_entries
+            conn.execute(
+                """
+                DELETE FROM login_attempts
+                WHERE key_hash IN (
+                    SELECT key_hash FROM login_attempts ORDER BY updated_at ASC LIMIT %s
+                )
+                """,
+                (overflow,),
+            )
 
     def record_failure(self, client_ip: str, tenant_slug: str, email: str) -> None:
-        """Record a failed login attempt and apply lockout if threshold exceeded."""
-        now = time.monotonic()
-        acct_key = self._account_key(client_ip, tenant_slug, email)
+        """Record a failed login attempt for account and IP with bounded table cleanup."""
+        now = datetime.now(UTC)
+        acct_key = self._account_key(tenant_slug, email)
         ip_key = self._ip_key(client_ip)
-        with self._lock:
-            acct_q = self._account_failures.setdefault(acct_key, deque())
-            self._prune(acct_q, now)
-            acct_q.append(now)
-            if len(acct_q) >= self.max_attempts:
-                self._locked_until[acct_key] = now + self.lockout_seconds
-
-            ip_q = self._ip_failures.setdefault(ip_key, deque())
-            self._prune(ip_q, now)
-            ip_q.append(now)
-            if len(ip_q) >= self.ip_max_attempts:
-                self._locked_until[ip_key] = now + self.lockout_seconds
+        with self.db.auth_connection() as conn:
+            self._upsert_failure(conn, acct_key, "account", self.max_attempts, now)
+            self._upsert_failure(conn, ip_key, "ip", self.ip_max_attempts, now)
+            self._prune_bounded(conn, now)
 
     def record_success(self, client_ip: str, tenant_slug: str, email: str) -> None:
         """Clear failed login counters for account key after successful authentication."""
-        acct_key = self._account_key(client_ip, tenant_slug, email)
-        with self._lock:
-            self._account_failures.pop(acct_key, None)
-            self._locked_until.pop(acct_key, None)
+        acct_key = self._account_key(tenant_slug, email)
+        with self.db.auth_connection() as conn:
+            conn.execute("DELETE FROM login_attempts WHERE key_hash = %s", (acct_key,))
+
+    def reset_all(self) -> None:
+        """Clear all rate-limit rows (used by test fixtures)."""
+        with self.db.auth_connection() as conn:
+            conn.execute("DELETE FROM login_attempts")
 
 
 def _b64url_encode(raw: bytes) -> str:
@@ -157,10 +227,11 @@ def create_access_token(
     secret: str,
     ttl_seconds: int = 86400,
 ) -> str:
-    """Create a signed HS256 JWT encoding tenant_id, user_id, and role."""
+    """Create a signed HS256 JWT encoding tenant_id, user_id, role, jti, and token_version."""
     if not secret or len(secret) < 32:
         raise ValueError("JWT signing secret must be at least 32 characters")
     now = int(time.time())
+    jti = context.jti or uuid.uuid4()
     header = {"alg": "HS256", "typ": "JWT"}
     payload = {
         "sub": str(context.user_id),
@@ -169,6 +240,8 @@ def create_access_token(
         "email": context.email,
         "display_name": context.display_name,
         "role": context.role,
+        "jti": str(jti),
+        "ver": context.token_version,
         "iat": now,
         "exp": now + ttl_seconds,
     }
@@ -180,7 +253,7 @@ def create_access_token(
 
 
 def decode_access_token(token: str, secret: str) -> TenantContext:
-    """Verify HS256 signature and expiration and return TenantContext."""
+    """Verify HS256 signature, JSON object structure, and expiration."""
     if not secret:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -203,6 +276,12 @@ def decode_access_token(token: str, secret: str) -> TenantContext:
             detail="Invalid bearer token encoding",
         ) from exc
 
+    if not isinstance(header, dict) or not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid bearer token structure",
+        )
+
     if header.get("alg") != "HS256" or not hmac.compare_digest(expected_sig, actual_sig):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -224,13 +303,19 @@ def decode_access_token(token: str, secret: str) -> TenantContext:
         )
 
     try:
+        jti_raw = payload.get("jti")
+        jti_val = UUID(str(jti_raw)) if jti_raw else None
+        ver_val = int(payload.get("ver", 1))
         return TenantContext(
-            tenant_id=UUID(payload["tenant_id"]),
+            tenant_id=UUID(str(payload["tenant_id"])),
             tenant_slug=str(payload["tenant_slug"]),
-            user_id=UUID(payload["sub"]),
+            user_id=UUID(str(payload["sub"])),
             email=str(payload["email"]),
             display_name=str(payload.get("display_name", payload["email"])),
             role=role,
+            jti=jti_val,
+            token_version=ver_val,
+            expires_at=exp,
         )
     except Exception as exc:
         raise HTTPException(
@@ -240,17 +325,60 @@ def decode_access_token(token: str, secret: str) -> TenantContext:
 
 
 def get_tenant_context(request: Request) -> TenantContext:
-    """FastAPI dependency extracting verified TenantContext from Bearer JWT."""
+    """Decode Bearer JWT and verify live DB user active status, role, token_version, and revocation."""
     settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
     auth_header = request.headers.get("Authorization", "")
-    if auth_header.startswith("Bearer "):
-        token = auth_header[7:].strip()
-        return decode_access_token(token, settings.auth_secret)
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing Authorization Bearer token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Missing Authorization Bearer token",
-        headers={"WWW-Authenticate": "Bearer"},
+    decoded = decode_access_token(auth_header[7:].strip(), settings.auth_secret)
+    if decoded.jti is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token missing jti claim",
+        )
+
+    db: DatabaseManager = request.app.state.db
+    with db.auth_connection() as conn:
+        row = conn.execute(
+            "SELECT role, is_active, token_version, is_revoked, email, display_name, tenant_slug "
+            "FROM auth_verify_session_user(%s, %s, %s)",
+            (decoded.tenant_id, decoded.user_id, decoded.jti),
+        ).fetchone()
+
+    if row is None or not row["is_active"] or row["is_revoked"]:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session is inactive or revoked",
+        )
+
+    if int(row["token_version"]) != decoded.token_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token superseded by password or role update",
+        )
+
+    live_role = row["role"]
+    if live_role not in ("admin", "engineer", "viewer"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid active role",
+        )
+
+    return TenantContext(
+        tenant_id=decoded.tenant_id,
+        tenant_slug=str(row["tenant_slug"]),
+        user_id=decoded.user_id,
+        email=str(row["email"]),
+        display_name=str(row["display_name"]),
+        role=live_role,
+        jti=decoded.jti,
+        token_version=int(row["token_version"]),
+        expires_at=decoded.expires_at,
     )
 
 

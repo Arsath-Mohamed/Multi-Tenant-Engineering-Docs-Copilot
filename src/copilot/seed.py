@@ -132,7 +132,8 @@ def seed_tenants_and_docs(
                     )
             conn.commit()
 
-        assert admin_ctx is not None
+        if admin_ctx is None:
+            raise RuntimeError(f"Missing admin user for seeded tenant '{tenant_spec.slug}'")
         manifest_path = docs_dir / tenant_spec.slug / "manifest.json"
         ingested_count = 0
         if manifest_path.exists():
