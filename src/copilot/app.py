@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import uuid
 from contextlib import asynccontextmanager
@@ -67,12 +68,45 @@ _BINARY_MAGIC_PREFIXES = (
 )
 
 
+def _is_trusted_proxy_ip(ip_str: str, settings: Settings) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    for raw_cidr in settings.trusted_proxy_cidrs.split(","):
+        cidr = raw_cidr.strip()
+        if not cidr:
+            continue
+        try:
+            if addr in ipaddress.ip_network(cidr, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def _client_ip(request: Request, settings: Settings) -> str:
-    if settings.trust_proxy_headers:
-        xff = request.headers.get("X-Forwarded-For", "")
-        if xff:
-            return xff.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    """Resolve client IP safely: read rightmost untrusted hop only when peer is a trusted proxy."""
+    peer_host = request.client.host if request.client else "unknown"
+    if not settings.trust_proxy_headers:
+        return peer_host
+    if not _is_trusted_proxy_ip(peer_host, settings):
+        return peer_host
+
+    xff = request.headers.get("X-Forwarded-For", "")
+    if not xff:
+        return peer_host
+
+    hops = [part.strip() for part in xff.split(",") if part.strip()]
+    hop_offset = max(1, settings.trusted_proxy_hops)
+    if len(hops) < hop_offset:
+        return peer_host
+
+    candidate = hops[-hop_offset]
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return peer_host
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -92,6 +126,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             db=db,
             max_attempts=resolved_settings.login_max_attempts,
             ip_max_attempts=resolved_settings.login_ip_max_attempts,
+            distributed_attempts=resolved_settings.login_distributed_attempts,
+            distributed_min_ips=resolved_settings.login_distributed_min_ips,
             window_seconds=resolved_settings.login_window_seconds,
             lockout_seconds=resolved_settings.login_lockout_seconds,
             max_entries=resolved_settings.rate_limit_max_entries,
@@ -402,6 +438,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         db: DatabaseManager = request.app.state.db
         with db.tenant_connection(ctx) as conn:
+            active_admins = conn.execute(
+                "SELECT id FROM users WHERE role = 'admin' AND is_active = true FOR UPDATE"
+            ).fetchall()
             current = conn.execute(
                 "SELECT id, role, is_active FROM users WHERE id = %s",
                 (target_user_id,),
@@ -411,6 +450,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             next_role = payload.role if payload.role is not None else current["role"]
             next_active = payload.is_active if payload.is_active is not None else current["is_active"]
+
+            if (
+                current["role"] == "admin"
+                and current["is_active"]
+                and (next_role != "admin" or not next_active)
+            ):
+                other_admins = [r["id"] for r in active_admins if r["id"] != target_user_id]
+                if not other_admins:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Cannot demote or deactivate the sole active admin of the tenant",
+                    )
 
             updated = conn.execute(
                 """
@@ -446,10 +497,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: Request,
         ctx: TenantContext = Depends(require_roles("admin")),
     ) -> dict[str, object]:
-        if target_user_id == ctx.user_id:
-            raise HTTPException(status_code=400, detail="Admin cannot delete their own active account")
         db: DatabaseManager = request.app.state.db
         with db.tenant_connection(ctx) as conn:
+            active_admins = conn.execute(
+                "SELECT id FROM users WHERE role = 'admin' AND is_active = true FOR UPDATE"
+            ).fetchall()
+            other_admins = [r["id"] for r in active_admins if r["id"] != target_user_id]
+            target_row = conn.execute(
+                "SELECT id, role, is_active FROM users WHERE id = %s",
+                (target_user_id,),
+            ).fetchone()
+            if target_row is None:
+                raise HTTPException(status_code=404, detail="User not found in tenant")
+            if target_row["role"] == "admin" and target_row["is_active"] and not other_admins:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot delete the sole active admin of the tenant",
+                )
+            if target_user_id == ctx.user_id:
+                raise HTTPException(status_code=400, detail="Admin cannot delete their own active account")
             row = conn.execute(
                 "DELETE FROM users WHERE id = %s RETURNING id",
                 (target_user_id,),

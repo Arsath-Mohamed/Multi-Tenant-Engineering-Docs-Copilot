@@ -92,13 +92,18 @@ class IngestionService:
 
         try:
             with self.db.tenant_connection(ctx) as conn:
+                # Serialize concurrent chunk quota checks and writes per tenant
+                conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    (str(ctx.tenant_id),),
+                )
                 existing = conn.execute(
                     """
                     SELECT id, content_hash, chunk_count, embedding_model
                     FROM documents
-                    WHERE tenant_id = %s AND external_id = %s
+                    WHERE tenant_id = %s AND visibility_tier = %s AND external_id = %s
                     """,
-                    (ctx.tenant_id, clean_ext),
+                    (ctx.tenant_id, req.visibility_tier, clean_ext),
                 ).fetchone()
 
                 if (
@@ -215,36 +220,39 @@ class IngestionService:
                         ),
                     )
 
+                chunk_rows = [
+                    (
+                        uuid.uuid4(),
+                        ctx.tenant_id,
+                        doc_id,
+                        chunk.chunk_index,
+                        clean_title,
+                        mask_pii(chunk.section_path).text,
+                        clean_svc,
+                        req.doc_type,
+                        req.visibility_tier,
+                        mask_pii(chunk.content).text,
+                        chunk.token_count,
+                        json.dumps(req.metadata),
+                        Vector(vec),
+                        self.model_signature,
+                        self.settings.embedding_dim,
+                    )
+                    for chunk, vec in zip(chunks, vectors, strict=True)
+                ]
                 with conn.cursor() as cur:
-                    for chunk, vec in zip(chunks, vectors, strict=True):
-                        cur.execute(
-                            """
-                            INSERT INTO document_chunks (
-                                id, tenant_id, document_id, chunk_index, title,
-                                section_path, service, doc_type, visibility_tier,
-                                content, token_count, metadata, embedding,
-                                embedding_model, embedding_dim
-                            )
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
-                            """,
-                            (
-                                uuid.uuid4(),
-                                ctx.tenant_id,
-                                doc_id,
-                                chunk.chunk_index,
-                                clean_title,
-                                mask_pii(chunk.section_path).text,
-                                clean_svc,
-                                req.doc_type,
-                                req.visibility_tier,
-                                mask_pii(chunk.content).text,
-                                chunk.token_count,
-                                json.dumps(req.metadata),
-                                Vector(vec),
-                                self.model_signature,
-                                self.settings.embedding_dim,
-                            ),
+                    cur.executemany(
+                        """
+                        INSERT INTO document_chunks (
+                            id, tenant_id, document_id, chunk_index, title,
+                            section_path, service, doc_type, visibility_tier,
+                            content, token_count, metadata, embedding,
+                            embedding_model, embedding_dim
                         )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
+                        """,
+                        chunk_rows,
+                    )
 
                 conn.execute(
                     """

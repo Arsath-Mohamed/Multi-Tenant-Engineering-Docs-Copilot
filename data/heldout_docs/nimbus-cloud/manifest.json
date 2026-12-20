@@ -1,0 +1,8 @@
+[
+  {"external_id": "postmortem-2026-02-coredns-loop", "title": "Postmortem PM-2026-02: CoreDNS Search Path Amplification", "service": "coredns", "doc_type": "postmortem", "visibility_tier": "internal", "filename": "postmortem-2026-02-coredns-loop.md"},
+  {"external_id": "adr-015-cilium-bgp", "title": "ADR-015: Cilium ECMP BGP Peering Policy", "service": "cilium-net", "doc_type": "adr", "visibility_tier": "internal", "filename": "adr-015-cilium-bgp.md"},
+  {"external_id": "runbook-nvme-raid-rebuild", "title": "Runbook: Degraded NVMe RAID0 Eviction & Rebuild", "service": "storage-node", "doc_type": "runbook", "visibility_tier": "internal", "filename": "runbook-nvme-raid-rebuild.md"},
+  {"external_id": "adr-018-oom-grpc", "title": "ADR-018: Control Plane gRPC Message Frame Caps", "service": "api-mesh", "doc_type": "adr", "visibility_tier": "internal", "filename": "adr-018-oom-grpc.md"},
+  {"external_id": "guide-nimbus-quotas", "title": "Guide: Staging Namespace Resource Quotas", "service": "dev-portal", "doc_type": "guide", "visibility_tier": "public", "filename": "guide-nimbus-quotas.md"},
+  {"external_id": "sec-spiffe-svid-revocation", "title": "Security Runbook: SPIRE SVID Emergency CRL Push", "service": "spiffe-ca", "doc_type": "runbook", "visibility_tier": "restricted", "filename": "sec-spiffe-svid-revocation.md"}
+]

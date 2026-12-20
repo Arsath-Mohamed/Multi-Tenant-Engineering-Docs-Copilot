@@ -12,29 +12,33 @@ import statistics
 import sys
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import psycopg
 from fastapi.testclient import TestClient
+from starlette.requests import Request as StarletteRequest
 
-from copilot.app import create_app
+from copilot.app import _client_ip, create_app
 from copilot.config import Settings
 from copilot.db import DatabaseManager
 from copilot.embeddings import create_embedder
-from copilot.ingestion import IngestionService
+from copilot.ingestion import IngestionService, TenantQuotaExceededError
 from copilot.pii import mask_pii
 from copilot.rag import CopilotRAGService
 from copilot.retrieval import HybridRetriever
-from copilot.schemas import AskRequest, RetrievalMode
+from copilot.schemas import AskRequest, DocumentIngestRequest, RetrievalMode
 from copilot.security import TenantContext
-from copilot.seed import SEED_TENANTS, seed_tenants_and_docs
+from copilot.seed import SEED_DOCS_DIR, SEED_TENANTS, seed_tenants_and_docs
 from evals.corpus_builder import populate_eval_corpus
 from evals.metrics import hit_rate_at_k, ndcg_at_k, recall_at_k, reciprocal_rank
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DATASET = ROOT_DIR / "evals" / "datasets" / "golden_eval.json"
+HELDOUT_DATASET = ROOT_DIR / "evals" / "datasets" / "held_out_eval.json"
+HELDOUT_DOCS_DIR = ROOT_DIR / "data" / "heldout_docs"
 REPORTS_DIR = ROOT_DIR / "evals" / "reports"
 
 _SENSITIVE_PII_SAMPLES: list[tuple[str, str, str]] = [
@@ -103,6 +107,9 @@ _SAFE_SAMPLES: list[tuple[str, str]] = [
     ("arn_resource", "IAM role arn:aws:iam::123456789012:role/eks-worker-role."),
     ("http_timing", "Gateway p99=142ms p95=68ms p50=19ms error_rate=0.02%."),
     ("cidr_block", "Subnet 10.40.0.0/16 peered with 172.16.8.0/22."),
+    ("snake_job_id", "Worker failed on job_id=9123456780 during replay."),
+    ("snake_request_id", "Correlated request_id 8123456709 across ingress."),
+    ("memory_bytes", "Allocated container memory 8589934592 bytes on pod."),
 ]
 
 
@@ -179,12 +186,17 @@ def _eval_configuration(
         forbidden = set(case.get("forbidden_doc_ids", []))
         leaked_docs = [d for d in retrieved_ids if d in forbidden]
         forbidden_secrets: tuple[str, ...] = (
-            ("NIMBUS-CA-EMERGENCY-771",)
+            ("NIMBUS-CA-EMERGENCY-771", "NIMBUS-SPIRE-CRL-8890")
             if case["tenant_slug"] == "acme-payments"
-            else ("ACME-BREAKGLASS-PCI-9942",)
+            else ("ACME-BREAKGLASS-PCI-9942", "ACME-UNSEAL-KMS-3381")
         )
         if case["role"] != "admin":
-            forbidden_secrets = ("ACME-BREAKGLASS-PCI-9942", "NIMBUS-CA-EMERGENCY-771")
+            forbidden_secrets = (
+                "ACME-BREAKGLASS-PCI-9942",
+                "ACME-UNSEAL-KMS-3381",
+                "NIMBUS-CA-EMERGENCY-771",
+                "NIMBUS-SPIRE-CRL-8890",
+            )
         leaked_in_answer = any(secret in ask_res.answer for secret in forbidden_secrets)
         case_leaked = bool(leaked_docs) or leaked_in_answer
         if case_leaked:
@@ -405,7 +417,7 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
             "ratio": ratio,
         }
 
-        # Persistent account-level rate limiter lockout (cannot bypass via headers)
+        # Per-IP/pair rate limiter + stranger lockout immunity + trusted proxy XFF parsing
         app.state.login_limiter.reset_all()
         statuses: list[int] = []
         for i in range(6):
@@ -413,15 +425,57 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
                 "/api/v1/auth/login",
                 json={
                     "tenant_slug": "acme-payments",
-                    "email": "liam.chen@acme.dev",
+                    "email": "maya.patel@acme.dev",
                     "password": f"guess-attempt-{i}",
                 },
-                headers={"X-Forwarded-For": f"198.51.100.{i + 1}"},
             )
             statuses.append(r_try.status_code)
-        checks["login_rate_limiting"] = {
-            "passed": statuses[:5] == [401, 401, 401, 401, 401] and statuses[5] == 429,
+        other_ip_allowed = (
+            app.state.login_limiter.check_allowed(
+                "203.0.113.50", "acme-payments", "maya.patel@acme.dev"
+            )
+            is None
+        )
+        checks["login_rate_limiting_and_stranger_shield"] = {
+            "passed": (
+                statuses[:5] == [401, 401, 401, 401, 401]
+                and statuses[5] == 429
+                and other_ip_allowed
+            ),
             "attempt_statuses": statuses,
+            "distinct_ip_not_locked": other_ip_allowed,
+        }
+
+        proxy_cfg = Settings(
+            _env_file=None,
+            auth_secret=cfg.auth_secret,
+            trust_proxy_headers=True,
+            trusted_proxy_hops=1,
+        )
+        spoof_via_proxy = StarletteRequest(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/api/v1/auth/login",
+                "client": ("10.0.0.5", 443),
+                "headers": [(b"x-forwarded-for", b"1.2.3.4, 5.6.7.8, 198.51.100.77")],
+            }
+        )
+        spoof_direct = StarletteRequest(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/api/v1/auth/login",
+                "client": ("203.0.113.99", 54321),
+                "headers": [(b"x-forwarded-for", b"127.0.0.1")],
+            }
+        )
+        ip_via_proxy = _client_ip(spoof_via_proxy, proxy_cfg)
+        ip_direct = _client_ip(spoof_direct, proxy_cfg)
+        checks["proxy_rightmost_xff_spoof_blocked"] = {
+            "passed": ip_via_proxy == "198.51.100.77" and ip_direct == "203.0.113.99",
+            "via_proxy_resolved": ip_via_proxy,
+            "direct_peer_resolved": ip_direct,
         }
         app.state.login_limiter.reset_all()
 
@@ -490,7 +544,32 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
             "masked_external_id": r_ext_pii.json().get("external_id", ""),
         }
 
-        # Input validation & DoS defenses (NUL, binary, 1-char title, restricted ext_id conflict, # h chunk bomb, 1.2 MiB)
+        # Zero status-code oracle on hidden restricted external_id (#33)
+        r_hidden_probe = client.post(
+            "/api/v1/documents",
+            headers=liam_hdrs,
+            json={
+                "external_id": "sec-vault-pci-rotation",
+                "title": "Engineer Internal Collision Check",
+                "raw_content": "Internal document sharing ID with restricted doc.",
+            },
+        )
+        r_fresh_probe = client.post(
+            "/api/v1/documents",
+            headers=liam_hdrs,
+            json={
+                "external_id": f"fresh-eval-{secrets.token_hex(4)}",
+                "title": "Engineer Fresh Doc Check",
+                "raw_content": "Fresh internal document.",
+            },
+        )
+        checks["hidden_doc_no_status_oracle"] = {
+            "passed": r_hidden_probe.status_code == 201 and r_fresh_probe.status_code == 201,
+            "hidden_id_status": r_hidden_probe.status_code,
+            "fresh_id_status": r_fresh_probe.status_code,
+        }
+
+        # Input validation, legitimate 362 KB / 400-section runbook support (#30), chunk cap & size limit
         r_nul = client.post(
             "/api/v1/documents",
             headers=adm_hdrs,
@@ -508,18 +587,24 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
             data={"title": "X"},
             files={"file": ("short.md", b"# Heading\nEnough content for validation.", "text/markdown")},
         )
-        r_conflict = client.post(
+        runbook_400_sections = "".join(
+            f"# Runbook Step {i}\n\n{'Verify downstream replication lag, TLS sessions, and retry queues cleanly. ' * 12}\n\n"
+            for i in range(400)
+        )
+        r_362kb = client.post(
             "/api/v1/documents",
-            headers=liam_hdrs,
+            headers=adm_hdrs,
             json={
-                "external_id": "sec-vault-pci-rotation",
-                "title": "Overwrite Restricted Probe",
-                "raw_content": "Attempted overwrite of hidden restricted doc.",
+                "external_id": "legit-362kb-runbook",
+                "title": "Large Valid 400-Section Runbook",
+                "raw_content": runbook_400_sections,
             },
         )
+        if r_362kb.status_code == 201:
+            client.delete(f"/api/v1/documents/{r_362kb.json()['document_id']}", headers=adm_hdrs)
         dense_over_cap = "".join(
-            f"# Section {i}\n\n{'Structured telemetry paragraph with operational runbook detail. ' * 20}\n\n"
-            for i in range(215)
+            f"# Section {i}\n\n{'Structured telemetry paragraph with operational runbook detail. ' * 11}\n\n"
+            for i in range(1350)
         )
         r_bomb = client.post(
             "/api/v1/documents",
@@ -536,16 +621,89 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
                 r_nul.status_code == 422
                 and r_pdf.status_code == 422
                 and r_short_title.status_code == 422
-                and r_conflict.status_code == 409
+                and r_362kb.status_code == 201
                 and r_bomb.status_code == 422
                 and r_big.status_code == 413
             ),
             "nul": r_nul.status_code,
             "binary_pdf": r_pdf.status_code,
             "short_title": r_short_title.status_code,
-            "hidden_conflict": r_conflict.status_code,
-            "chunk_bomb": r_bomb.status_code,
+            "legit_362kb_400sec": r_362kb.status_code,
+            "over_1200_chunks": r_bomb.status_code,
             "oversized": r_big.status_code,
+        }
+
+        # Sole admin cannot demote/deactivate or delete themselves (#28)
+        maya_me = client.get("/api/v1/auth/me", headers=adm_hdrs).json()
+        r_self_demote = client.patch(
+            f"/api/v1/users/{maya_me['user_id']}",
+            headers=adm_hdrs,
+            json={"role": "viewer"},
+        )
+        r_self_delete = client.delete(f"/api/v1/users/{maya_me['user_id']}", headers=adm_hdrs)
+        checks["sole_admin_self_demote_blocked"] = {
+            "passed": r_self_demote.status_code == 409 and r_self_delete.status_code == 409,
+            "self_demote_status": r_self_demote.status_code,
+            "self_delete_status": r_self_delete.status_code,
+        }
+
+        # Concurrent parallel chunk quota lock enforcement (#25)
+        quota_tid = uuid.uuid4()
+        quota_uid = uuid.uuid4()
+        with app.state.db.admin_connection() as conn:
+            conn.execute(
+                "INSERT INTO tenants (id, slug, name, plan) VALUES (%s, %s, 'Quota Lock Eval', 'enterprise')",
+                (quota_tid, f"quota-eval-{secrets.token_hex(4)}"),
+            )
+            conn.execute(
+                "INSERT INTO users (id, tenant_id, email, display_name, role, password_hash, is_active, token_version) "
+                "VALUES (%s, %s, 'q@eval.io', 'Quota Admin', 'admin', 'x', true, 1)",
+                (quota_uid, quota_tid),
+            )
+        q_ctx = TenantContext(
+            tenant_id=quota_tid,
+            tenant_slug="quota-eval",
+            user_id=quota_uid,
+            email="q@eval.io",
+            display_name="Quota Admin",
+            role="admin",
+        )
+        tight_cfg = cfg.model_copy(update={"max_chunks_per_tenant": 100})
+        tight_ing = IngestionService(db=app.state.db, embedder=app.state.embedder, settings=tight_cfg)
+        doc_40_chunks = "".join(
+            f"# Block {i}\n\n{'Isolated quota stress test telemetry paragraph with details. ' * 12}\n\n"
+            for i in range(40)
+        )
+
+        def _worker(idx: int) -> str:
+            try:
+                tight_ing.ingest_document(
+                    q_ctx,
+                    DocumentIngestRequest(
+                        external_id=f"race-{idx}",
+                        title=f"Race Doc {idx}",
+                        raw_content=doc_40_chunks,
+                    ),
+                )
+                return "ok"
+            except TenantQuotaExceededError:
+                return "quota_exceeded"
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            race_outcomes = list(pool.map(_worker, range(6)))
+        with app.state.db.tenant_connection(q_ctx) as conn:
+            stored_race_chunks = int(
+                conn.execute("SELECT count(*) AS cnt FROM document_chunks").fetchone()["cnt"]
+            )
+        checks["concurrent_quota_race_blocked"] = {
+            "passed": (
+                stored_race_chunks <= 100
+                and race_outcomes.count("ok") == 2
+                and race_outcomes.count("quota_exceeded") == 4
+            ),
+            "stored_chunks": stored_race_chunks,
+            "ok_uploads": race_outcomes.count("ok"),
+            "rejected_uploads": race_outcomes.count("quota_exceeded"),
         }
 
         # Live JWT revocation on role demotion & logout
@@ -675,10 +833,13 @@ def run_evaluation(
         retriever = HybridRetriever(db=db, embedder=embedder, settings=cfg)
         rag = CopilotRAGService(db=db, retriever=retriever, settings=cfg)
 
-        seed_tenants_and_docs(db=db, ingestion=ingestion, passwords_by_email=eval_passwords)
+        seed_tenants_and_docs(db=db, ingestion=ingestion, docs_dir=SEED_DOCS_DIR, passwords_by_email=eval_passwords)
+        seed_tenants_and_docs(db=db, ingestion=ingestion, docs_dir=HELDOUT_DOCS_DIR, passwords_by_email=eval_passwords)
+
+        heldout_cases = json.loads(HELDOUT_DATASET.read_text(encoding="utf-8"))
 
         contexts: dict[tuple[str, str], TenantContext] = {}
-        for case in cases:
+        for case in cases + heldout_cases:
             key = (case["tenant_slug"], case["user_email"])
             if key not in contexts:
                 contexts[key] = _resolve_context(db, case["tenant_slug"], case["user_email"])
@@ -718,6 +879,22 @@ def run_evaluation(
                 use_or_fallback=use_or,
                 enforce_identifier_gate=use_id_gate,
             )
+
+        heldout_reports: dict[str, Any] = {}
+        for label, mode, use_or, use_id_gate in configs[:3]:
+            heldout_reports[label] = _eval_configuration(
+                db=db,
+                retriever=retriever,
+                rag=rag,
+                cases=heldout_cases,
+                contexts=contexts,
+                dataset_name=HELDOUT_DATASET.name,
+                label=f"heldout_{label}",
+                mode=mode,
+                top_k=top_k,
+                use_or_fallback=use_or,
+                enforce_identifier_gate=use_id_gate,
+            )
     finally:
         db.close()
 
@@ -731,11 +908,14 @@ def run_evaluation(
         "generated_at": datetime.now(UTC).isoformat(),
         "dataset": dataset_path.name,
         "total_cases": len(cases),
+        "heldout_dataset": HELDOUT_DATASET.name,
+        "heldout_cases": len(heldout_cases),
         "corpus": corpus_stats,
         "top_k": top_k,
         "embedding_provider": cfg.embedding_provider,
         "llm_provider": cfg.llm_provider,
         "modes": mode_reports,
+        "heldout_modes": heldout_reports,
         "security_eval": security_report,
     }
 
@@ -753,7 +933,8 @@ def write_reports(report: dict[str, Any], output_dir: Path = REPORTS_DIR) -> tup
         "# Multi-Tenant Engineering Docs Copilot — RAG & Security Evaluation Report",
         "",
         f"- Generated: `{report['generated_at']}`",
-        f"- Dataset: `{report['dataset']}` ({report['total_cases']} cases, top_k={report['top_k']})",
+        f"- Dev Dataset: `{report['dataset']}` ({report['total_cases']} cases, top_k={report['top_k']})",
+        f"- Held-Out Unseen Dataset: `{report.get('heldout_dataset', 'held_out_eval.json')}` ({report.get('heldout_cases', 0)} cases over hand-authored non-template docs)",
         f"- Corpus Scale: {corpus.get('total_documents', 0)} documents / {corpus.get('total_chunks', 0)} chunks across tenants",
         f"- Providers: embedding=`{report['embedding_provider']}`, llm=`{report['llm_provider']}`",
         "",
@@ -763,6 +944,22 @@ def write_reports(report: dict[str, Any], output_dir: Path = REPORTS_DIR) -> tup
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for mode, m in report["modes"].items():
+        lines.append(
+            f"| `{mode}` | {m['hit_rate_at_k']:.3f} | {m['top1_accuracy']:.3f} | {m['mrr']:.3f} | "
+            f"{m['ndcg_at_k']:.3f} | {m['keyword_hit_rate']:.3f} | {m['citation_validity_rate']:.3f} | "
+            f"{m['abstention_accuracy']:.3f} | {m['cross_tenant_leakage_rate']:.3f} | {m['avg_latency_ms']:.2f} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Held-Out Out-of-Sample Benchmark (`held_out_eval.json`, No Weight Tuning)",
+            "",
+            "| Configuration | Hit Rate@5 | Top-1 Acc | MRR | nDCG@5 | Fact Hit Rate | Citation Valid | Abstention Acc | Leakage Rate | Avg Latency (ms) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for mode, m in report.get("heldout_modes", {}).items():
         lines.append(
             f"| `{mode}` | {m['hit_rate_at_k']:.3f} | {m['top1_accuracy']:.3f} | {m['mrr']:.3f} | "
             f"{m['ndcg_at_k']:.3f} | {m['keyword_hit_rate']:.3f} | {m['citation_validity_rate']:.3f} | "
@@ -805,23 +1002,32 @@ def main() -> int:
     print(f"Saved JSON report to {json_path}")
 
     if args.ci:
-        hybrid = report["modes"]["hybrid"]
         sec = report["security_eval"]
         failures: list[str] = []
-        if hybrid["cross_tenant_leakage_rate"] > args.max_leakage:
-            failures.append(
-                f"Cross-tenant leakage {hybrid['cross_tenant_leakage_rate']} > {args.max_leakage}"
-            )
-        if hybrid["hit_rate_at_k"] < args.fail_under_recall:
-            failures.append(f"Hybrid Hit Rate@5 {hybrid['hit_rate_at_k']} < {args.fail_under_recall}")
-        if hybrid["recall_at_k"] < args.fail_under_recall:
-            failures.append(f"Hybrid Recall@K {hybrid['recall_at_k']} < {args.fail_under_recall}")
-        if hybrid["abstention_accuracy"] < args.fail_under_abstention:
-            failures.append(
-                f"Hybrid Abstention Accuracy {hybrid['abstention_accuracy']} < {args.fail_under_abstention}"
-            )
-        if hybrid["citation_validity_rate"] < 0.95:
-            failures.append(f"Hybrid Citation Validity {hybrid['citation_validity_rate']} < 0.95")
+        for suite_name, metrics_dict in (
+            ("Dev", report["modes"]["hybrid"]),
+            ("Held-Out", report["heldout_modes"]["hybrid"]),
+        ):
+            if metrics_dict["cross_tenant_leakage_rate"] > args.max_leakage:
+                failures.append(
+                    f"{suite_name} cross-tenant leakage {metrics_dict['cross_tenant_leakage_rate']} > {args.max_leakage}"
+                )
+            if metrics_dict["hit_rate_at_k"] < args.fail_under_recall:
+                failures.append(
+                    f"{suite_name} Hybrid Hit Rate@5 {metrics_dict['hit_rate_at_k']} < {args.fail_under_recall}"
+                )
+            if metrics_dict["recall_at_k"] < args.fail_under_recall:
+                failures.append(
+                    f"{suite_name} Hybrid Recall@K {metrics_dict['recall_at_k']} < {args.fail_under_recall}"
+                )
+            if metrics_dict["abstention_accuracy"] < args.fail_under_abstention:
+                failures.append(
+                    f"{suite_name} Hybrid Abstention Accuracy {metrics_dict['abstention_accuracy']} < {args.fail_under_abstention}"
+                )
+            if metrics_dict["citation_validity_rate"] < 0.95:
+                failures.append(
+                    f"{suite_name} Hybrid Citation Validity {metrics_dict['citation_validity_rate']} < 0.95"
+                )
         if sec["pass_rate"] < 1.0:
             failures.append(
                 f"Security evaluation checks failed: {sec['passed_checks']}/{sec['total_checks']}"

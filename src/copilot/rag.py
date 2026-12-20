@@ -209,7 +209,7 @@ class CopilotRAGService:
         required = min(3, max(2, math.ceil(0.35 * len(q_words)))) if len(q_words) >= 3 else 1
         min_literal = 2 if len(q_words) >= 5 else 1
 
-        for doc_id in seen_docs[:4]:
+        for doc_id in seen_docs:
             doc_chunks = [c for c in chunks[:6] if c.document_id == doc_id]
             lead = doc_chunks[0]
             if mode == "vector" and lead.vector_score < self.settings.min_vector_similarity:

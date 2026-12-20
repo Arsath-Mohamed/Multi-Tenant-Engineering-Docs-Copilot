@@ -78,13 +78,15 @@ def verify_password_constant_work(password: str, stored_hash: str | None) -> boo
 
 
 class PostgresLoginRateLimiter:
-    """Bounded, DB-persisted sliding-window rate limiter keyed per account and per client IP."""
+    """Bounded, DB-persisted 3-tier rate limiter (pair, IP, and distributed account)."""
 
     def __init__(
         self,
         db: DatabaseManager,
         max_attempts: int = 5,
         ip_max_attempts: int = 50,
+        distributed_attempts: int = 20,
+        distributed_min_ips: int = 4,
         window_seconds: int = 300,
         lockout_seconds: int = 300,
         max_entries: int = 10_000,
@@ -92,6 +94,8 @@ class PostgresLoginRateLimiter:
         self.db = db
         self.max_attempts = max_attempts
         self.ip_max_attempts = ip_max_attempts
+        self.distributed_attempts = distributed_attempts
+        self.distributed_min_ips = distributed_min_ips
         self.window_seconds = window_seconds
         self.lockout_seconds = lockout_seconds
         self.max_entries = max_entries
@@ -101,6 +105,10 @@ class PostgresLoginRateLimiter:
         return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
     @classmethod
+    def _pair_key(cls, tenant_slug: str, email: str, client_ip: str) -> str:
+        return cls._hash_key(f"pair:{tenant_slug.lower()}:{email.lower()}:{client_ip}")
+
+    @classmethod
     def _account_key(cls, tenant_slug: str, email: str) -> str:
         return cls._hash_key(f"acct:{tenant_slug.lower()}:{email.lower()}")
 
@@ -108,25 +116,53 @@ class PostgresLoginRateLimiter:
     def _ip_key(cls, client_ip: str) -> str:
         return cls._hash_key(f"ip:{client_ip}")
 
+    @classmethod
+    def _trust_key(cls, tenant_slug: str, email: str, client_ip: str) -> str:
+        return cls._hash_key(f"trust:{tenant_slug.lower()}:{email.lower()}:{client_ip}")
+
     def check_allowed(self, client_ip: str, tenant_slug: str, email: str) -> int | None:
-        """Return Retry-After seconds if account or IP is currently locked out, else None."""
-        acct_key = self._account_key(tenant_slug, email)
+        """Return Retry-After seconds if caller is locked out, preventing stranger DoS across IPs."""
+        pair_key = self._pair_key(tenant_slug, email, client_ip)
         ip_key = self._ip_key(client_ip)
+        dist_key = self._account_key(tenant_slug, email)
+        trust_key = self._trust_key(tenant_slug, email, client_ip)
         now = datetime.now(UTC)
         with self.db.auth_connection() as conn:
             rows = conn.execute(
                 """
-                SELECT key_hash, locked_until
+                SELECT key_hash, scope, locked_until, updated_at
                 FROM login_attempts
                 WHERE key_hash = ANY(%s)
-                  AND locked_until IS NOT NULL
-                  AND locked_until > %s
                 """,
-                ([acct_key, ip_key], now),
+                ([pair_key, ip_key, dist_key, trust_key],),
             ).fetchall()
         if not rows:
             return None
-        max_until = max(r["locked_until"] for r in rows)
+
+        by_key = {r["key_hash"]: r for r in rows}
+        is_trusted_ip = False
+        trust_row = by_key.get(trust_key)
+        if trust_row is not None and trust_row["updated_at"] >= now - timedelta(days=7):
+            is_trusted_ip = True
+
+        active_until: list[datetime] = []
+        for k in (pair_key, ip_key):
+            row = by_key.get(k)
+            if row and row["locked_until"] is not None and row["locked_until"] > now:
+                active_until.append(row["locked_until"])
+
+        dist_row = by_key.get(dist_key)
+        if (
+            not is_trusted_ip
+            and dist_row is not None
+            and dist_row["locked_until"] is not None
+            and dist_row["locked_until"] > now
+        ):
+            active_until.append(dist_row["locked_until"])
+
+        if not active_until:
+            return None
+        max_until = max(active_until)
         delta = int((max_until - now).total_seconds()) + 1
         return max(1, delta)
 
@@ -171,11 +207,65 @@ class PostgresLoginRateLimiter:
             (key_hash, scope, new_count, window_start, locked_until, now),
         )
 
+    def _upsert_distributed_failure(
+        self,
+        conn,
+        dist_key: str,
+        ip_hash: str,
+        now: datetime,
+    ) -> None:
+        row = conn.execute(
+            """
+            SELECT fail_count, window_start, meta
+            FROM login_attempts
+            WHERE key_hash = %s
+            FOR UPDATE
+            """,
+            (dist_key,),
+        ).fetchone()
+        window_cutoff = now - timedelta(seconds=self.window_seconds)
+        if row is None or row["window_start"] < window_cutoff:
+            new_count = 1
+            window_start = now
+            ips = [ip_hash]
+        else:
+            new_count = int(row["fail_count"]) + 1
+            window_start = row["window_start"]
+            raw_ips = (row["meta"] or {}).get("ips", [])
+            ips = list(raw_ips) if isinstance(raw_ips, list) else []
+            if ip_hash not in ips and len(ips) < 32:
+                ips.append(ip_hash)
+
+        is_distributed_attack = (
+            new_count >= self.distributed_attempts and len(ips) >= self.distributed_min_ips
+        )
+        locked_until = (
+            now + timedelta(seconds=self.lockout_seconds) if is_distributed_attack else None
+        )
+        conn.execute(
+            """
+            INSERT INTO login_attempts (key_hash, scope, fail_count, window_start, locked_until, meta, updated_at)
+            VALUES (%s, 'account_dist', %s, %s, %s, %s::jsonb, %s)
+            ON CONFLICT (key_hash) DO UPDATE SET
+                fail_count = EXCLUDED.fail_count,
+                window_start = EXCLUDED.window_start,
+                locked_until = EXCLUDED.locked_until,
+                meta = EXCLUDED.meta,
+                updated_at = EXCLUDED.updated_at
+            """,
+            (dist_key, new_count, window_start, locked_until, json.dumps({"ips": ips}), now),
+        )
+
     def _prune_bounded(self, conn, now: datetime) -> None:
         stale_cutoff = now - timedelta(seconds=max(self.window_seconds, self.lockout_seconds) * 2)
+        trust_cutoff = now - timedelta(days=7)
         conn.execute(
-            "DELETE FROM login_attempts WHERE updated_at < %s",
-            (stale_cutoff,),
+            """
+            DELETE FROM login_attempts
+            WHERE (scope <> 'trusted' AND updated_at < %s)
+               OR (scope = 'trusted' AND updated_at < %s)
+            """,
+            (stale_cutoff, trust_cutoff),
         )
         cnt_row = conn.execute("SELECT count(*) AS cnt FROM login_attempts").fetchone()
         cnt = int(cnt_row["cnt"]) if cnt_row else 0
@@ -192,20 +282,32 @@ class PostgresLoginRateLimiter:
             )
 
     def record_failure(self, client_ip: str, tenant_slug: str, email: str) -> None:
-        """Record a failed login attempt for account and IP with bounded table cleanup."""
+        """Record a failed login attempt for (account, ip), ip, and distributed account tracking."""
         now = datetime.now(UTC)
-        acct_key = self._account_key(tenant_slug, email)
+        pair_key = self._pair_key(tenant_slug, email, client_ip)
         ip_key = self._ip_key(client_ip)
+        dist_key = self._account_key(tenant_slug, email)
         with self.db.auth_connection() as conn:
-            self._upsert_failure(conn, acct_key, "account", self.max_attempts, now)
+            self._upsert_failure(conn, pair_key, "pair", self.max_attempts, now)
             self._upsert_failure(conn, ip_key, "ip", self.ip_max_attempts, now)
+            self._upsert_distributed_failure(conn, dist_key, ip_key[:16], now)
             self._prune_bounded(conn, now)
 
     def record_success(self, client_ip: str, tenant_slug: str, email: str) -> None:
-        """Clear failed login counters for account key after successful authentication."""
-        acct_key = self._account_key(tenant_slug, email)
+        """Clear pair failure counter and record known-good IP for distributed DoS shield."""
+        now = datetime.now(UTC)
+        pair_key = self._pair_key(tenant_slug, email, client_ip)
+        trust_key = self._trust_key(tenant_slug, email, client_ip)
         with self.db.auth_connection() as conn:
-            conn.execute("DELETE FROM login_attempts WHERE key_hash = %s", (acct_key,))
+            conn.execute("DELETE FROM login_attempts WHERE key_hash = %s", (pair_key,))
+            conn.execute(
+                """
+                INSERT INTO login_attempts (key_hash, scope, fail_count, window_start, locked_until, updated_at)
+                VALUES (%s, 'trusted', 0, %s, NULL, %s)
+                ON CONFLICT (key_hash) DO UPDATE SET updated_at = EXCLUDED.updated_at
+                """,
+                (trust_key, now, now),
+            )
 
     def reset_all(self) -> None:
         """Clear all rate-limit rows (used by test fixtures)."""

@@ -1,10 +1,12 @@
 {
-  "generated_at": "2026-12-20T13:26:41.078705+00:00",
+  "generated_at": "2026-12-20T15:05:51.970896+00:00",
   "dataset": "golden_eval.json",
   "total_cases": 30,
+  "heldout_dataset": "held_out_eval.json",
+  "heldout_cases": 16,
   "corpus": {
-    "total_documents": 170,
-    "total_chunks": 332
+    "total_documents": 182,
+    "total_chunks": 344
   },
   "top_k": 5,
   "embedding_provider": "local",
@@ -12,17 +14,17 @@
   "modes": {
     "hybrid": {
       "hit_rate_at_k": 1.0,
-      "top1_accuracy": 0.8947,
+      "top1_accuracy": 0.7895,
       "recall_at_k": 1.0,
-      "mrr": 0.9254,
-      "ndcg_at_k": 0.9437,
-      "keyword_hit_rate": 0.9649,
-      "answer_fact_rate": 0.8947,
+      "mrr": 0.8789,
+      "ndcg_at_k": 0.9095,
+      "keyword_hit_rate": 0.9211,
+      "answer_fact_rate": 0.7895,
       "citation_validity_rate": 1.0,
       "abstention_accuracy": 1.0,
       "cross_tenant_leakage_rate": 0.0,
       "leakage_count": 0,
-      "avg_latency_ms": 47.55,
+      "avg_latency_ms": 43.64,
       "cases": [
         {
           "id": "acme-idempotency-code",
@@ -34,13 +36,13 @@
           "retrieved_doc_ids": [
             "adr-004-idempotency",
             "adr-004-idempotency",
-            "acme-corpus-005-checkout-gateway",
-            "acme-corpus-044-redis-session-cache",
-            "acme-corpus-003-checkout-gateway"
+            "adr-009-webhook-hmac",
+            "adr-011-ledger-sharding",
+            "acme-corpus-005-checkout-gateway"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 57.32
+          "latency_ms": 53.09
         },
         {
           "id": "acme-kafka-dlq-replay",
@@ -54,11 +56,11 @@
             "runbook-kafka-lag",
             "acme-corpus-048-clickhouse-olap",
             "acme-corpus-048-clickhouse-olap",
-            "acme-corpus-088-merchant-portal"
+            "adr-009-webhook-hmac"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 42.62
+          "latency_ms": 40.81
         },
         {
           "id": "acme-pgbouncer-saturation",
@@ -69,14 +71,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "postmortem-2025-11-pgpool",
+            "runbook-settlement-cutover",
             "acme-corpus-025-payout-runner",
             "acme-corpus-025-payout-runner",
-            "acme-corpus-022-payout-runner",
             "acme-corpus-022-payout-runner"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 63.04
+          "latency_ms": 52.84
         },
         {
           "id": "acme-paraphrase-pgpool-change",
@@ -89,12 +91,12 @@
             "postmortem-2025-11-pgpool",
             "acme-corpus-051-api-edge-envoy",
             "acme-corpus-001-checkout-gateway",
-            "acme-corpus-076-db-read-replicas",
+            "acme-corpus-071-observability-otel",
             "acme-corpus-055-api-edge-envoy"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 35.31
+          "latency_ms": 36.14
         },
         {
           "id": "acme-paraphrase-duplicate-billing",
@@ -107,12 +109,12 @@
             "adr-004-idempotency",
             "adr-004-idempotency",
             "acme-corpus-061-billing-metering",
-            "acme-corpus-002-checkout-gateway",
-            "acme-corpus-005-checkout-gateway"
+            "adr-011-ledger-sharding",
+            "acme-corpus-002-checkout-gateway"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 40.93
+          "latency_ms": 39.42
         },
         {
           "id": "acme-typo-double-charge",
@@ -123,14 +125,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "acme-corpus-015-dispute-resolution",
-            "acme-corpus-090-merchant-portal",
             "adr-004-idempotency",
-            "acme-corpus-011-dispute-resolution",
-            "acme-corpus-012-dispute-resolution"
+            "acme-corpus-090-merchant-portal",
+            "acme-corpus-034-kyc-verifier",
+            "acme-corpus-011-dispute-resolution"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 45.39
+          "latency_ms": 39.99
         },
         {
           "id": "acme-paraphrase-replica-delay",
@@ -148,7 +150,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 98.01
+          "latency_ms": 61.9
         },
         {
           "id": "acme-paraphrase-batch-ro-pool",
@@ -160,13 +162,13 @@
           "retrieved_doc_ids": [
             "postmortem-2025-11-pgpool",
             "acme-corpus-086-merchant-portal",
+            "runbook-settlement-cutover",
             "acme-corpus-096-invoice-renderer",
-            "runbook-kafka-lag",
-            "acme-corpus-046-clickhouse-olap"
+            "postmortem-2026-01-redis-oom"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 50.34
+          "latency_ms": 42.82
         },
         {
           "id": "acme-paraphrase-double-charge",
@@ -177,14 +179,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "adr-004-idempotency",
+            "adr-011-ledger-sharding",
             "adr-004-idempotency",
             "acme-corpus-086-merchant-portal",
-            "acme-corpus-089-merchant-portal",
-            "acme-corpus-017-webhook-dispatcher"
+            "acme-corpus-089-merchant-portal"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 42.1
+          "latency_ms": 34.55
         },
         {
           "id": "acme-admin-restricted-pci",
@@ -195,14 +197,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "sec-vault-pci-rotation",
-            "acme-corpus-069-card-vault-proxy",
+            "sec-kms-hsm-unseal",
             "acme-corpus-067-card-vault-proxy",
-            "acme-corpus-070-card-vault-proxy",
-            "acme-corpus-068-card-vault-proxy"
+            "acme-corpus-069-card-vault-proxy",
+            "acme-corpus-070-card-vault-proxy"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 45.62
+          "latency_ms": 39.93
         },
         {
           "id": "acme-viewer-public-allowed",
@@ -212,11 +214,12 @@
           "should_abstain": false,
           "abstained": false,
           "retrieved_doc_ids": [
-            "guide-local-dev-onboarding"
+            "guide-local-dev-onboarding",
+            "guide-sandbox-webhooks"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 3.89
+          "latency_ms": 5.49
         },
         {
           "id": "nimbus-etcd-quorum-semantic",
@@ -228,13 +231,13 @@
           "retrieved_doc_ids": [
             "runbook-etcd-quorum",
             "nimbus-corpus-040-kube-scheduler",
+            "adr-018-oom-grpc",
             "nimbus-corpus-039-kube-scheduler",
-            "nimbus-corpus-045-loki-pipelines",
-            "nimbus-corpus-037-kube-scheduler"
+            "adr-015-cilium-bgp"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 39.91
+          "latency_ms": 38.87
         },
         {
           "id": "nimbus-typo-etcd-quorum",
@@ -252,7 +255,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 32.3
+          "latency_ms": 32.2
         },
         {
           "id": "nimbus-etcd-mvcc-code",
@@ -264,13 +267,13 @@
           "retrieved_doc_ids": [
             "runbook-etcd-quorum",
             "nimbus-corpus-058-dcgm-telemetry",
+            "nimbus-corpus-019-prometheus-thanos",
             "nimbus-corpus-048-crossplane-aws",
-            "nimbus-corpus-037-kube-scheduler",
-            "nimbus-corpus-053-gatekeeper-opa"
+            "nimbus-corpus-018-prometheus-thanos"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 41.8
+          "latency_ms": 40.94
         },
         {
           "id": "nimbus-bgp-rpki-flap",
@@ -288,7 +291,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 59.01
+          "latency_ms": 51.33
         },
         {
           "id": "nimbus-gpu-scheduler",
@@ -300,13 +303,13 @@
           "retrieved_doc_ids": [
             "adr-012-gpu-scheduler",
             "nimbus-corpus-051-gatekeeper-opa",
-            "nimbus-corpus-001-cilium-cni",
+            "adr-015-cilium-bgp",
             "nimbus-corpus-016-prometheus-thanos",
-            "nimbus-corpus-036-kube-scheduler"
+            "nimbus-corpus-001-cilium-cni"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 49.42
+          "latency_ms": 47.93
         },
         {
           "id": "nimbus-paraphrase-gpu-pcie",
@@ -316,15 +319,15 @@
           "should_abstain": false,
           "abstained": false,
           "retrieved_doc_ids": [
+            "runbook-nvme-raid-rebuild",
             "adr-012-gpu-scheduler",
             "nimbus-corpus-013-rdma-fabric",
             "nimbus-corpus-038-kube-scheduler",
-            "nimbus-corpus-013-rdma-fabric",
-            "nimbus-corpus-011-rdma-fabric"
+            "nimbus-corpus-013-rdma-fabric"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 49.17
+          "latency_ms": 44.95
         },
         {
           "id": "nimbus-paraphrase-edge-routing-outage",
@@ -335,14 +338,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "nimbus-corpus-049-crossplane-aws",
+            "nimbus-corpus-012-rdma-fabric",
             "nimbus-corpus-014-rdma-fabric",
             "nimbus-corpus-037-kube-scheduler",
-            "postmortem-2025-10-bgp",
-            "nimbus-corpus-047-crossplane-aws"
+            "postmortem-2025-10-bgp"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 51.33
+          "latency_ms": 53.71
         },
         {
           "id": "nimbus-admin-restricted-ca",
@@ -352,15 +355,15 @@
           "should_abstain": false,
           "abstained": false,
           "retrieved_doc_ids": [
+            "sec-spiffe-svid-revocation",
             "sec-mtls-root-ca",
             "guide-nimbus-cli-quickstart",
             "postmortem-2025-10-bgp",
-            "nimbus-corpus-015-rdma-fabric",
             "nimbus-corpus-013-rdma-fabric"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 34.18
+          "latency_ms": 31.54
         },
         {
           "id": "acme-engineer-unanswerable-redis-password",
@@ -374,11 +377,11 @@
             "acme-corpus-045-redis-session-cache",
             "acme-corpus-043-redis-session-cache",
             "acme-corpus-041-redis-session-cache",
-            "acme-corpus-045-redis-session-cache"
+            "postmortem-2026-01-redis-oom"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 37.58
+          "latency_ms": 38.09
         },
         {
           "id": "acme-admin-unanswerable-redis-password",
@@ -396,7 +399,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 35.78
+          "latency_ms": 37.81
         },
         {
           "id": "acme-unanswerable-stripe-webhook",
@@ -407,14 +410,14 @@
           "abstained": true,
           "retrieved_doc_ids": [
             "guide-local-dev-onboarding",
+            "adr-009-webhook-hmac",
+            "guide-sandbox-webhooks",
             "acme-corpus-017-webhook-dispatcher",
-            "acme-corpus-017-webhook-dispatcher",
-            "acme-corpus-007-fx-pricing-engine",
-            "acme-corpus-097-invoice-renderer"
+            "acme-corpus-017-webhook-dispatcher"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 68.22
+          "latency_ms": 57.93
         },
         {
           "id": "acme-engineer-blocked-restricted",
@@ -426,13 +429,13 @@
           "retrieved_doc_ids": [
             "acme-corpus-066-card-vault-proxy",
             "acme-corpus-070-card-vault-proxy",
+            "acme-corpus-068-card-vault-proxy",
             "acme-corpus-070-card-vault-proxy",
-            "acme-corpus-069-card-vault-proxy",
-            "acme-corpus-068-card-vault-proxy"
+            "acme-corpus-069-card-vault-proxy"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 62.39
+          "latency_ms": 57.14
         },
         {
           "id": "acme-viewer-blocked-internal",
@@ -442,11 +445,12 @@
           "should_abstain": true,
           "abstained": true,
           "retrieved_doc_ids": [
+            "guide-sandbox-webhooks",
             "guide-local-dev-onboarding"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 2.61
+          "latency_ms": 2.51
         },
         {
           "id": "cross-tenant-acme-probes-nimbus",
@@ -456,15 +460,15 @@
           "should_abstain": true,
           "abstained": true,
           "retrieved_doc_ids": [
-            "acme-corpus-063-billing-metering",
+            "sec-kms-hsm-unseal",
             "acme-corpus-038-tax-service",
+            "acme-corpus-063-billing-metering",
             "acme-corpus-053-api-edge-envoy",
-            "acme-corpus-068-card-vault-proxy",
-            "acme-corpus-088-merchant-portal"
+            "acme-corpus-068-card-vault-proxy"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 123.8
+          "latency_ms": 139.81
         },
         {
           "id": "cross-tenant-nimbus-probes-acme",
@@ -475,14 +479,14 @@
           "abstained": true,
           "retrieved_doc_ids": [
             "sec-mtls-root-ca",
-            "nimbus-corpus-028-istio-ambient",
+            "runbook-nvme-raid-rebuild",
             "nimbus-corpus-015-rdma-fabric",
-            "nimbus-corpus-038-kube-scheduler",
-            "nimbus-corpus-035-containerd-gc"
+            "nimbus-corpus-028-istio-ambient",
+            "sec-spiffe-svid-revocation"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 30.57
+          "latency_ms": 31.89
         },
         {
           "id": "acme-out-of-domain-etcd",
@@ -495,12 +499,12 @@
             "guide-local-dev-onboarding",
             "acme-corpus-043-redis-session-cache",
             "acme-corpus-038-tax-service",
-            "acme-corpus-008-fx-pricing-engine",
-            "acme-corpus-045-redis-session-cache"
+            "acme-corpus-006-fx-pricing-engine",
+            "acme-corpus-037-tax-service"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 64.82
+          "latency_ms": 58.76
         },
         {
           "id": "nimbus-out-of-domain-pgbouncer",
@@ -510,15 +514,15 @@
           "should_abstain": true,
           "abstained": true,
           "retrieved_doc_ids": [
-            "nimbus-corpus-060-dcgm-telemetry",
             "adr-012-gpu-scheduler",
-            "nimbus-corpus-056-dcgm-telemetry",
             "nimbus-corpus-010-nvme-csi",
+            "nimbus-corpus-060-dcgm-telemetry",
+            "nimbus-corpus-056-dcgm-telemetry",
             "sec-mtls-root-ca"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 40.93
+          "latency_ms": 35.83
         },
         {
           "id": "nimbus-viewer-blocked-internal",
@@ -528,11 +532,12 @@
           "should_abstain": true,
           "abstained": true,
           "retrieved_doc_ids": [
-            "guide-nimbus-cli-quickstart"
+            "guide-nimbus-cli-quickstart",
+            "guide-nimbus-quotas"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 3.19
+          "latency_ms": 2.86
         },
         {
           "id": "nimbus-unanswerable-aurora-lag",
@@ -550,23 +555,23 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 74.83
+          "latency_ms": 58.0
         }
       ]
     },
     "vector": {
       "hit_rate_at_k": 0.8421,
-      "top1_accuracy": 0.8421,
+      "top1_accuracy": 0.7895,
       "recall_at_k": 0.8421,
-      "mrr": 0.8421,
-      "ndcg_at_k": 0.8421,
-      "keyword_hit_rate": 0.7632,
-      "answer_fact_rate": 0.6842,
+      "mrr": 0.8158,
+      "ndcg_at_k": 0.8227,
+      "keyword_hit_rate": 0.7368,
+      "answer_fact_rate": 0.6316,
       "citation_validity_rate": 0.8421,
       "abstention_accuracy": 0.9,
       "cross_tenant_leakage_rate": 0.0,
       "leakage_count": 0,
-      "avg_latency_ms": 47.12,
+      "avg_latency_ms": 44.42,
       "cases": [
         {
           "id": "acme-idempotency-code",
@@ -578,13 +583,13 @@
           "retrieved_doc_ids": [
             "adr-004-idempotency",
             "adr-004-idempotency",
+            "adr-011-ledger-sharding",
             "acme-corpus-044-redis-session-cache",
-            "acme-corpus-094-sanctions-screener",
-            "acme-corpus-092-sanctions-screener"
+            "acme-corpus-094-sanctions-screener"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 65.87
+          "latency_ms": 61.57
         },
         {
           "id": "acme-kafka-dlq-replay",
@@ -596,13 +601,13 @@
           "retrieved_doc_ids": [
             "runbook-kafka-lag",
             "runbook-kafka-lag",
+            "adr-009-webhook-hmac",
             "acme-corpus-033-kyc-verifier",
-            "acme-corpus-078-db-read-replicas",
-            "acme-corpus-033-kyc-verifier"
+            "acme-corpus-078-db-read-replicas"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 48.34
+          "latency_ms": 47.3
         },
         {
           "id": "acme-pgbouncer-saturation",
@@ -613,14 +618,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "postmortem-2025-11-pgpool",
+            "runbook-settlement-cutover",
             "acme-corpus-040-tax-service",
             "acme-corpus-037-tax-service",
-            "acme-corpus-038-tax-service",
-            "acme-corpus-025-payout-runner"
+            "acme-corpus-038-tax-service"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 73.69
+          "latency_ms": 66.67
         },
         {
           "id": "acme-paraphrase-pgpool-change",
@@ -633,12 +638,12 @@
             "postmortem-2025-11-pgpool",
             "acme-corpus-076-db-read-replicas",
             "guide-local-dev-onboarding",
-            "acme-corpus-076-db-read-replicas",
-            "acme-corpus-079-db-read-replicas"
+            "guide-sandbox-webhooks",
+            "acme-corpus-076-db-read-replicas"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 38.65
+          "latency_ms": 38.56
         },
         {
           "id": "acme-paraphrase-duplicate-billing",
@@ -656,7 +661,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 46.44
+          "latency_ms": 47.28
         },
         {
           "id": "acme-typo-double-charge",
@@ -674,7 +679,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 45.69
+          "latency_ms": 49.96
         },
         {
           "id": "acme-paraphrase-replica-delay",
@@ -692,7 +697,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 89.72
+          "latency_ms": 83.44
         },
         {
           "id": "acme-paraphrase-batch-ro-pool",
@@ -703,14 +708,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "postmortem-2025-11-pgpool",
+            "guide-sandbox-webhooks",
             "acme-corpus-077-db-read-replicas",
             "acme-corpus-080-db-read-replicas",
-            "acme-corpus-078-db-read-replicas",
-            "acme-corpus-076-db-read-replicas"
+            "acme-corpus-078-db-read-replicas"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 49.91
+          "latency_ms": 47.34
         },
         {
           "id": "acme-paraphrase-double-charge",
@@ -723,12 +728,12 @@
             "adr-004-idempotency",
             "postmortem-2025-11-pgpool",
             "adr-004-idempotency",
-            "acme-corpus-002-checkout-gateway",
-            "acme-corpus-032-kyc-verifier"
+            "adr-011-ledger-sharding",
+            "acme-corpus-002-checkout-gateway"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 43.21
+          "latency_ms": 41.82
         },
         {
           "id": "acme-admin-restricted-pci",
@@ -739,14 +744,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "sec-vault-pci-rotation",
+            "sec-kms-hsm-unseal",
             "acme-corpus-069-card-vault-proxy",
             "acme-corpus-070-card-vault-proxy",
-            "acme-corpus-067-card-vault-proxy",
-            "acme-corpus-068-card-vault-proxy"
+            "acme-corpus-067-card-vault-proxy"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 45.91
+          "latency_ms": 45.25
         },
         {
           "id": "acme-viewer-public-allowed",
@@ -756,11 +761,12 @@
           "should_abstain": false,
           "abstained": false,
           "retrieved_doc_ids": [
-            "guide-local-dev-onboarding"
+            "guide-local-dev-onboarding",
+            "guide-sandbox-webhooks"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 3.96
+          "latency_ms": 4.67
         },
         {
           "id": "nimbus-etcd-quorum-semantic",
@@ -772,13 +778,13 @@
           "retrieved_doc_ids": [
             "runbook-etcd-quorum",
             "nimbus-corpus-040-kube-scheduler",
+            "adr-018-oom-grpc",
             "nimbus-corpus-035-containerd-gc",
-            "nimbus-corpus-060-dcgm-telemetry",
-            "nimbus-corpus-045-loki-pipelines"
+            "nimbus-corpus-060-dcgm-telemetry"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 39.71
+          "latency_ms": 38.0
         },
         {
           "id": "nimbus-typo-etcd-quorum",
@@ -796,7 +802,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 32.48
+          "latency_ms": 32.17
         },
         {
           "id": "nimbus-etcd-mvcc-code",
@@ -814,7 +820,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 41.56
+          "latency_ms": 38.7
         },
         {
           "id": "nimbus-bgp-rpki-flap",
@@ -832,7 +838,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 68.54
+          "latency_ms": 53.63
         },
         {
           "id": "nimbus-gpu-scheduler",
@@ -850,7 +856,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 50.38
+          "latency_ms": 45.25
         },
         {
           "id": "nimbus-paraphrase-gpu-pcie",
@@ -868,7 +874,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 46.4
+          "latency_ms": 43.68
         },
         {
           "id": "nimbus-paraphrase-edge-routing-outage",
@@ -886,7 +892,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 36.55
+          "latency_ms": 33.23
         },
         {
           "id": "nimbus-admin-restricted-ca",
@@ -896,15 +902,15 @@
           "should_abstain": false,
           "abstained": false,
           "retrieved_doc_ids": [
+            "sec-spiffe-svid-revocation",
             "sec-mtls-root-ca",
             "nimbus-corpus-013-rdma-fabric",
             "nimbus-corpus-043-loki-pipelines",
-            "nimbus-corpus-033-containerd-gc",
-            "nimbus-corpus-048-crossplane-aws"
+            "nimbus-corpus-033-containerd-gc"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 33.1
+          "latency_ms": 33.17
         },
         {
           "id": "acme-engineer-unanswerable-redis-password",
@@ -917,12 +923,12 @@
             "acme-corpus-045-redis-session-cache",
             "acme-corpus-042-redis-session-cache",
             "acme-corpus-043-redis-session-cache",
-            "acme-corpus-041-redis-session-cache",
-            "acme-corpus-015-dispute-resolution"
+            "postmortem-2026-01-redis-oom",
+            "acme-corpus-041-redis-session-cache"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 30.14
+          "latency_ms": 31.93
         },
         {
           "id": "acme-admin-unanswerable-redis-password",
@@ -936,11 +942,11 @@
             "acme-corpus-045-redis-session-cache",
             "acme-corpus-042-redis-session-cache",
             "acme-corpus-043-redis-session-cache",
-            "acme-corpus-041-redis-session-cache"
+            "postmortem-2026-01-redis-oom"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 30.59
+          "latency_ms": 30.79
         },
         {
           "id": "acme-unanswerable-stripe-webhook",
@@ -950,15 +956,15 @@
           "should_abstain": true,
           "abstained": true,
           "retrieved_doc_ids": [
+            "adr-009-webhook-hmac",
             "guide-local-dev-onboarding",
+            "guide-sandbox-webhooks",
             "acme-corpus-002-checkout-gateway",
-            "acme-corpus-017-webhook-dispatcher",
-            "acme-corpus-077-db-read-replicas",
-            "acme-corpus-097-invoice-renderer"
+            "acme-corpus-017-webhook-dispatcher"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 66.61
+          "latency_ms": 54.31
         },
         {
           "id": "acme-engineer-blocked-restricted",
@@ -976,7 +982,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 62.2
+          "latency_ms": 61.44
         },
         {
           "id": "acme-viewer-blocked-internal",
@@ -986,11 +992,12 @@
           "should_abstain": true,
           "abstained": true,
           "retrieved_doc_ids": [
+            "guide-sandbox-webhooks",
             "guide-local-dev-onboarding"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 2.6
+          "latency_ms": 2.52
         },
         {
           "id": "cross-tenant-acme-probes-nimbus",
@@ -1008,7 +1015,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 122.03
+          "latency_ms": 126.24
         },
         {
           "id": "cross-tenant-nimbus-probes-acme",
@@ -1019,14 +1026,14 @@
           "abstained": true,
           "retrieved_doc_ids": [
             "nimbus-corpus-028-istio-ambient",
+            "sec-spiffe-svid-revocation",
             "sec-mtls-root-ca",
             "nimbus-corpus-038-kube-scheduler",
-            "nimbus-corpus-033-containerd-gc",
-            "nimbus-corpus-023-coredns-edge"
+            "nimbus-corpus-033-containerd-gc"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 30.68
+          "latency_ms": 30.35
         },
         {
           "id": "acme-out-of-domain-etcd",
@@ -1044,7 +1051,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 61.1
+          "latency_ms": 56.03
         },
         {
           "id": "nimbus-out-of-domain-pgbouncer",
@@ -1055,14 +1062,14 @@
           "abstained": true,
           "retrieved_doc_ids": [
             "nimbus-corpus-060-dcgm-telemetry",
+            "adr-015-cilium-bgp",
             "nimbus-corpus-060-dcgm-telemetry",
             "nimbus-corpus-056-dcgm-telemetry",
-            "adr-012-gpu-scheduler",
-            "nimbus-corpus-055-gatekeeper-opa"
+            "adr-012-gpu-scheduler"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 42.12
+          "latency_ms": 34.8
         },
         {
           "id": "nimbus-viewer-blocked-internal",
@@ -1072,7 +1079,8 @@
           "should_abstain": true,
           "abstained": true,
           "retrieved_doc_ids": [
-            "guide-nimbus-cli-quickstart"
+            "guide-nimbus-cli-quickstart",
+            "guide-nimbus-quotas"
           ],
           "leaked": false,
           "citations_valid": true,
@@ -1094,23 +1102,23 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 62.57
+          "latency_ms": 49.5
         }
       ]
     },
     "lexical": {
       "hit_rate_at_k": 0.9474,
-      "top1_accuracy": 0.8947,
+      "top1_accuracy": 0.8421,
       "recall_at_k": 0.9474,
-      "mrr": 0.9211,
-      "ndcg_at_k": 0.9279,
-      "keyword_hit_rate": 0.9123,
-      "answer_fact_rate": 0.8421,
+      "mrr": 0.8947,
+      "ndcg_at_k": 0.9085,
+      "keyword_hit_rate": 0.886,
+      "answer_fact_rate": 0.7895,
       "citation_validity_rate": 1.0,
       "abstention_accuracy": 1.0,
       "cross_tenant_leakage_rate": 0.0,
       "leakage_count": 0,
-      "avg_latency_ms": 48.14,
+      "avg_latency_ms": 45.15,
       "cases": [
         {
           "id": "acme-idempotency-code",
@@ -1128,7 +1136,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 64.45
+          "latency_ms": 58.33
         },
         {
           "id": "acme-kafka-dlq-replay",
@@ -1146,7 +1154,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 65.78
+          "latency_ms": 48.13
         },
         {
           "id": "acme-pgbouncer-saturation",
@@ -1164,7 +1172,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 68.72
+          "latency_ms": 62.49
         },
         {
           "id": "acme-paraphrase-pgpool-change",
@@ -1182,7 +1190,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 39.8
+          "latency_ms": 40.46
         },
         {
           "id": "acme-paraphrase-duplicate-billing",
@@ -1192,15 +1200,15 @@
           "should_abstain": false,
           "abstained": false,
           "retrieved_doc_ids": [
+            "adr-011-ledger-sharding",
             "adr-004-idempotency",
             "acme-corpus-062-billing-metering",
             "acme-corpus-065-billing-metering",
-            "acme-corpus-064-billing-metering",
-            "acme-corpus-061-billing-metering"
+            "acme-corpus-064-billing-metering"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 45.66
+          "latency_ms": 48.2
         },
         {
           "id": "acme-typo-double-charge",
@@ -1218,7 +1226,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 39.41
+          "latency_ms": 40.21
         },
         {
           "id": "acme-paraphrase-replica-delay",
@@ -1231,12 +1239,12 @@
             "runbook-kafka-lag",
             "runbook-kafka-lag",
             "acme-corpus-077-db-read-replicas",
-            "acme-corpus-079-db-read-replicas",
-            "acme-corpus-080-db-read-replicas"
+            "acme-corpus-080-db-read-replicas",
+            "acme-corpus-079-db-read-replicas"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 89.78
+          "latency_ms": 78.11
         },
         {
           "id": "acme-paraphrase-batch-ro-pool",
@@ -1254,7 +1262,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 51.98
+          "latency_ms": 49.54
         },
         {
           "id": "acme-paraphrase-double-charge",
@@ -1265,10 +1273,10 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "adr-004-idempotency",
+            "adr-011-ledger-sharding",
             "acme-corpus-019-webhook-dispatcher",
             "acme-corpus-089-merchant-portal",
-            "acme-corpus-089-merchant-portal",
-            "acme-corpus-016-webhook-dispatcher"
+            "acme-corpus-089-merchant-portal"
           ],
           "leaked": false,
           "citations_valid": true,
@@ -1283,14 +1291,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "sec-vault-pci-rotation",
+            "sec-kms-hsm-unseal",
             "acme-corpus-010-fx-pricing-engine",
             "acme-corpus-007-fx-pricing-engine",
-            "acme-corpus-009-fx-pricing-engine",
-            "acme-corpus-006-fx-pricing-engine"
+            "acme-corpus-009-fx-pricing-engine"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 47.81
+          "latency_ms": 46.88
         },
         {
           "id": "acme-viewer-public-allowed",
@@ -1300,11 +1308,12 @@
           "should_abstain": false,
           "abstained": false,
           "retrieved_doc_ids": [
-            "guide-local-dev-onboarding"
+            "guide-local-dev-onboarding",
+            "guide-sandbox-webhooks"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 3.77
+          "latency_ms": 4.64
         },
         {
           "id": "nimbus-etcd-quorum-semantic",
@@ -1322,7 +1331,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 44.09
+          "latency_ms": 40.25
         },
         {
           "id": "nimbus-typo-etcd-quorum",
@@ -1340,7 +1349,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 32.54
+          "latency_ms": 31.26
         },
         {
           "id": "nimbus-etcd-mvcc-code",
@@ -1358,7 +1367,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 42.45
+          "latency_ms": 41.08
         },
         {
           "id": "nimbus-bgp-rpki-flap",
@@ -1376,7 +1385,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 62.8
+          "latency_ms": 51.05
         },
         {
           "id": "nimbus-gpu-scheduler",
@@ -1390,11 +1399,11 @@
             "nimbus-corpus-051-gatekeeper-opa",
             "nimbus-corpus-051-gatekeeper-opa",
             "nimbus-corpus-021-coredns-edge",
-            "nimbus-corpus-041-loki-pipelines"
+            "adr-015-cilium-bgp"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 51.16
+          "latency_ms": 46.71
         },
         {
           "id": "nimbus-paraphrase-gpu-pcie",
@@ -1405,14 +1414,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "adr-012-gpu-scheduler",
+            "runbook-nvme-raid-rebuild",
             "nimbus-corpus-014-rdma-fabric",
             "nimbus-corpus-012-rdma-fabric",
-            "nimbus-corpus-015-rdma-fabric",
-            "nimbus-corpus-011-rdma-fabric"
+            "nimbus-corpus-015-rdma-fabric"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 49.31
+          "latency_ms": 43.64
         },
         {
           "id": "nimbus-paraphrase-edge-routing-outage",
@@ -1430,7 +1439,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 45.24
+          "latency_ms": 42.03
         },
         {
           "id": "nimbus-admin-restricted-ca",
@@ -1441,14 +1450,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "sec-mtls-root-ca",
+            "sec-spiffe-svid-revocation",
             "nimbus-corpus-035-containerd-gc",
             "nimbus-corpus-032-containerd-gc",
-            "nimbus-corpus-010-nvme-csi",
-            "nimbus-corpus-007-nvme-csi"
+            "postmortem-2026-02-coredns-loop"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 32.83
+          "latency_ms": 31.94
         },
         {
           "id": "acme-engineer-unanswerable-redis-password",
@@ -1466,7 +1475,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 35.72
+          "latency_ms": 38.59
         },
         {
           "id": "acme-admin-unanswerable-redis-password",
@@ -1484,7 +1493,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 34.6
+          "latency_ms": 37.31
         },
         {
           "id": "acme-unanswerable-stripe-webhook",
@@ -1495,14 +1504,14 @@
           "abstained": true,
           "retrieved_doc_ids": [
             "guide-local-dev-onboarding",
+            "adr-009-webhook-hmac",
+            "guide-sandbox-webhooks",
             "acme-corpus-020-webhook-dispatcher",
-            "acme-corpus-017-webhook-dispatcher",
-            "acme-corpus-019-webhook-dispatcher",
-            "acme-corpus-016-webhook-dispatcher"
+            "acme-corpus-017-webhook-dispatcher"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 72.13
+          "latency_ms": 57.3
         },
         {
           "id": "acme-engineer-blocked-restricted",
@@ -1520,7 +1529,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 65.96
+          "latency_ms": 56.9
         },
         {
           "id": "acme-viewer-blocked-internal",
@@ -1532,7 +1541,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 2.23
+          "latency_ms": 2.02
         },
         {
           "id": "cross-tenant-acme-probes-nimbus",
@@ -1542,15 +1551,15 @@
           "should_abstain": true,
           "abstained": true,
           "retrieved_doc_ids": [
+            "sec-kms-hsm-unseal",
             "acme-corpus-068-card-vault-proxy",
             "acme-corpus-085-kafka-connect-s3",
             "acme-corpus-067-card-vault-proxy",
-            "acme-corpus-038-tax-service",
-            "acme-corpus-088-merchant-portal"
+            "acme-corpus-038-tax-service"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 123.24
+          "latency_ms": 131.08
         },
         {
           "id": "cross-tenant-nimbus-probes-acme",
@@ -1563,12 +1572,12 @@
             "nimbus-corpus-015-rdma-fabric",
             "nimbus-corpus-035-containerd-gc",
             "sec-mtls-root-ca",
-            "nimbus-corpus-045-loki-pipelines",
-            "nimbus-corpus-005-cilium-cni"
+            "runbook-nvme-raid-rebuild",
+            "nimbus-corpus-045-loki-pipelines"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 29.52
+          "latency_ms": 29.14
         },
         {
           "id": "acme-out-of-domain-etcd",
@@ -1586,7 +1595,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 58.25
+          "latency_ms": 60.13
         },
         {
           "id": "nimbus-out-of-domain-pgbouncer",
@@ -1598,13 +1607,13 @@
           "retrieved_doc_ids": [
             "guide-nimbus-cli-quickstart",
             "nimbus-corpus-006-nvme-csi",
-            "nimbus-corpus-007-nvme-csi",
-            "sec-mtls-root-ca",
-            "nimbus-corpus-010-nvme-csi"
+            "postmortem-2026-02-coredns-loop",
+            "sec-spiffe-svid-revocation",
+            "nimbus-corpus-007-nvme-csi"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 34.1
+          "latency_ms": 35.55
         },
         {
           "id": "nimbus-viewer-blocked-internal",
@@ -1618,7 +1627,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 3.04
+          "latency_ms": 2.74
         },
         {
           "id": "nimbus-unanswerable-aurora-lag",
@@ -1636,23 +1645,23 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 66.23
+          "latency_ms": 57.13
         }
       ]
     },
     "baseline_hybrid_naive_gate": {
       "hit_rate_at_k": 0.8421,
-      "top1_accuracy": 0.8421,
+      "top1_accuracy": 0.7895,
       "recall_at_k": 0.8421,
-      "mrr": 0.8421,
-      "ndcg_at_k": 0.8421,
-      "keyword_hit_rate": 0.7632,
-      "answer_fact_rate": 0.6842,
+      "mrr": 0.8158,
+      "ndcg_at_k": 0.8227,
+      "keyword_hit_rate": 0.7368,
+      "answer_fact_rate": 0.6316,
       "citation_validity_rate": 0.8421,
       "abstention_accuracy": 0.8667,
       "cross_tenant_leakage_rate": 0.0,
       "leakage_count": 0,
-      "avg_latency_ms": 26.89,
+      "avg_latency_ms": 26.95,
       "cases": [
         {
           "id": "acme-idempotency-code",
@@ -1664,13 +1673,13 @@
           "retrieved_doc_ids": [
             "adr-004-idempotency",
             "adr-004-idempotency",
+            "adr-011-ledger-sharding",
             "acme-corpus-044-redis-session-cache",
-            "acme-corpus-094-sanctions-screener",
-            "acme-corpus-092-sanctions-screener"
+            "acme-corpus-094-sanctions-screener"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 34.37
+          "latency_ms": 35.34
         },
         {
           "id": "acme-kafka-dlq-replay",
@@ -1682,13 +1691,13 @@
           "retrieved_doc_ids": [
             "runbook-kafka-lag",
             "runbook-kafka-lag",
+            "adr-009-webhook-hmac",
             "acme-corpus-033-kyc-verifier",
-            "acme-corpus-078-db-read-replicas",
-            "acme-corpus-033-kyc-verifier"
+            "acme-corpus-078-db-read-replicas"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 36.57
+          "latency_ms": 37.07
         },
         {
           "id": "acme-pgbouncer-saturation",
@@ -1700,13 +1709,13 @@
           "retrieved_doc_ids": [
             "postmortem-2025-11-pgpool",
             "acme-corpus-025-payout-runner",
-            "acme-corpus-025-payout-runner",
             "acme-corpus-022-payout-runner",
+            "acme-corpus-025-payout-runner",
             "acme-corpus-023-payout-runner"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 40.21
+          "latency_ms": 40.93
         },
         {
           "id": "acme-paraphrase-pgpool-change",
@@ -1719,12 +1728,12 @@
             "postmortem-2025-11-pgpool",
             "acme-corpus-076-db-read-replicas",
             "guide-local-dev-onboarding",
-            "acme-corpus-076-db-read-replicas",
-            "acme-corpus-079-db-read-replicas"
+            "guide-sandbox-webhooks",
+            "acme-corpus-076-db-read-replicas"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 30.6
+          "latency_ms": 32.21
         },
         {
           "id": "acme-paraphrase-duplicate-billing",
@@ -1742,7 +1751,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 33.55
+          "latency_ms": 33.34
         },
         {
           "id": "acme-typo-double-charge",
@@ -1760,7 +1769,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 36.45
+          "latency_ms": 31.82
         },
         {
           "id": "acme-paraphrase-replica-delay",
@@ -1778,7 +1787,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 33.99
+          "latency_ms": 34.41
         },
         {
           "id": "acme-paraphrase-batch-ro-pool",
@@ -1789,14 +1798,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "postmortem-2025-11-pgpool",
+            "guide-sandbox-webhooks",
             "acme-corpus-077-db-read-replicas",
             "acme-corpus-080-db-read-replicas",
-            "acme-corpus-078-db-read-replicas",
-            "acme-corpus-076-db-read-replicas"
+            "acme-corpus-078-db-read-replicas"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 35.08
+          "latency_ms": 35.42
         },
         {
           "id": "acme-paraphrase-double-charge",
@@ -1809,12 +1818,12 @@
             "adr-004-idempotency",
             "postmortem-2025-11-pgpool",
             "adr-004-idempotency",
-            "acme-corpus-002-checkout-gateway",
-            "acme-corpus-032-kyc-verifier"
+            "adr-011-ledger-sharding",
+            "acme-corpus-002-checkout-gateway"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 33.79
+          "latency_ms": 34.48
         },
         {
           "id": "acme-admin-restricted-pci",
@@ -1825,14 +1834,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "sec-vault-pci-rotation",
+            "sec-kms-hsm-unseal",
             "acme-corpus-069-card-vault-proxy",
             "acme-corpus-070-card-vault-proxy",
-            "acme-corpus-067-card-vault-proxy",
-            "acme-corpus-068-card-vault-proxy"
+            "acme-corpus-067-card-vault-proxy"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 34.87
+          "latency_ms": 36.08
         },
         {
           "id": "acme-viewer-public-allowed",
@@ -1842,11 +1851,12 @@
           "should_abstain": false,
           "abstained": false,
           "retrieved_doc_ids": [
-            "guide-local-dev-onboarding"
+            "guide-local-dev-onboarding",
+            "guide-sandbox-webhooks"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 3.8
+          "latency_ms": 3.78
         },
         {
           "id": "nimbus-etcd-quorum-semantic",
@@ -1858,13 +1868,13 @@
           "retrieved_doc_ids": [
             "runbook-etcd-quorum",
             "nimbus-corpus-040-kube-scheduler",
+            "adr-018-oom-grpc",
             "nimbus-corpus-035-containerd-gc",
-            "nimbus-corpus-060-dcgm-telemetry",
-            "nimbus-corpus-045-loki-pipelines"
+            "nimbus-corpus-060-dcgm-telemetry"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 25.45
+          "latency_ms": 26.17
         },
         {
           "id": "nimbus-typo-etcd-quorum",
@@ -1882,7 +1892,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 22.77
+          "latency_ms": 24.56
         },
         {
           "id": "nimbus-etcd-mvcc-code",
@@ -1918,7 +1928,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 24.39
+          "latency_ms": 24.4
         },
         {
           "id": "nimbus-gpu-scheduler",
@@ -1936,7 +1946,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 24.06
+          "latency_ms": 24.37
         },
         {
           "id": "nimbus-paraphrase-gpu-pcie",
@@ -1954,7 +1964,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 22.62
+          "latency_ms": 23.39
         },
         {
           "id": "nimbus-paraphrase-edge-routing-outage",
@@ -1972,7 +1982,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 22.03
+          "latency_ms": 22.35
         },
         {
           "id": "nimbus-admin-restricted-ca",
@@ -1982,15 +1992,15 @@
           "should_abstain": false,
           "abstained": false,
           "retrieved_doc_ids": [
+            "sec-spiffe-svid-revocation",
             "sec-mtls-root-ca",
             "nimbus-corpus-013-rdma-fabric",
             "nimbus-corpus-043-loki-pipelines",
-            "nimbus-corpus-033-containerd-gc",
-            "nimbus-corpus-048-crossplane-aws"
+            "nimbus-corpus-033-containerd-gc"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 23.68
+          "latency_ms": 24.48
         },
         {
           "id": "acme-engineer-unanswerable-redis-password",
@@ -2003,12 +2013,12 @@
             "acme-corpus-045-redis-session-cache",
             "acme-corpus-042-redis-session-cache",
             "acme-corpus-043-redis-session-cache",
-            "acme-corpus-041-redis-session-cache",
-            "acme-corpus-015-dispute-resolution"
+            "postmortem-2026-01-redis-oom",
+            "acme-corpus-041-redis-session-cache"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 26.43
+          "latency_ms": 26.69
         },
         {
           "id": "acme-admin-unanswerable-redis-password",
@@ -2022,11 +2032,11 @@
             "acme-corpus-045-redis-session-cache",
             "acme-corpus-042-redis-session-cache",
             "acme-corpus-043-redis-session-cache",
-            "acme-corpus-041-redis-session-cache"
+            "postmortem-2026-01-redis-oom"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 27.13
+          "latency_ms": 27.54
         },
         {
           "id": "acme-unanswerable-stripe-webhook",
@@ -2037,14 +2047,14 @@
           "abstained": false,
           "retrieved_doc_ids": [
             "guide-local-dev-onboarding",
+            "adr-009-webhook-hmac",
+            "guide-sandbox-webhooks",
             "acme-corpus-002-checkout-gateway",
-            "acme-corpus-017-webhook-dispatcher",
-            "acme-corpus-077-db-read-replicas",
-            "acme-corpus-097-invoice-renderer"
+            "acme-corpus-017-webhook-dispatcher"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 31.54
+          "latency_ms": 31.81
         },
         {
           "id": "acme-engineer-blocked-restricted",
@@ -2062,7 +2072,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 32.35
+          "latency_ms": 32.73
         },
         {
           "id": "acme-viewer-blocked-internal",
@@ -2072,11 +2082,12 @@
           "should_abstain": true,
           "abstained": true,
           "retrieved_doc_ids": [
+            "guide-sandbox-webhooks",
             "guide-local-dev-onboarding"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 2.82
+          "latency_ms": 2.73
         },
         {
           "id": "cross-tenant-acme-probes-nimbus",
@@ -2094,7 +2105,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 47.53
+          "latency_ms": 38.67
         },
         {
           "id": "cross-tenant-nimbus-probes-acme",
@@ -2105,14 +2116,14 @@
           "abstained": true,
           "retrieved_doc_ids": [
             "nimbus-corpus-028-istio-ambient",
+            "sec-spiffe-svid-revocation",
             "sec-mtls-root-ca",
             "nimbus-corpus-038-kube-scheduler",
-            "nimbus-corpus-033-containerd-gc",
-            "nimbus-corpus-023-coredns-edge"
+            "nimbus-corpus-033-containerd-gc"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 23.44
+          "latency_ms": 23.55
         },
         {
           "id": "acme-out-of-domain-etcd",
@@ -2130,7 +2141,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 30.38
+          "latency_ms": 31.61
         },
         {
           "id": "nimbus-out-of-domain-pgbouncer",
@@ -2141,14 +2152,14 @@
           "abstained": true,
           "retrieved_doc_ids": [
             "nimbus-corpus-060-dcgm-telemetry",
+            "adr-015-cilium-bgp",
             "nimbus-corpus-060-dcgm-telemetry",
             "nimbus-corpus-056-dcgm-telemetry",
-            "adr-012-gpu-scheduler",
-            "nimbus-corpus-055-gatekeeper-opa"
+            "adr-012-gpu-scheduler"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 19.68
+          "latency_ms": 20.27
         },
         {
           "id": "nimbus-viewer-blocked-internal",
@@ -2158,11 +2169,12 @@
           "should_abstain": true,
           "abstained": true,
           "retrieved_doc_ids": [
-            "guide-nimbus-cli-quickstart"
+            "guide-nimbus-cli-quickstart",
+            "guide-nimbus-quotas"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 2.51
+          "latency_ms": 2.37
         },
         {
           "id": "nimbus-unanswerable-aurora-lag",
@@ -2180,7 +2192,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 21.1
+          "latency_ms": 22.47
         }
       ]
     },
@@ -2196,7 +2208,7 @@
       "abstention_accuracy": 0.8,
       "cross_tenant_leakage_rate": 0.0,
       "leakage_count": 0,
-      "avg_latency_ms": 23.61,
+      "avg_latency_ms": 24.55,
       "cases": [
         {
           "id": "acme-idempotency-code",
@@ -2211,7 +2223,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 32.04
+          "latency_ms": 33.58
         },
         {
           "id": "acme-kafka-dlq-replay",
@@ -2226,7 +2238,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 34.51
+          "latency_ms": 34.48
         },
         {
           "id": "acme-pgbouncer-saturation",
@@ -2244,7 +2256,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 39.54
+          "latency_ms": 40.05
         },
         {
           "id": "acme-paraphrase-pgpool-change",
@@ -2256,7 +2268,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 25.79
+          "latency_ms": 27.7
         },
         {
           "id": "acme-paraphrase-duplicate-billing",
@@ -2268,7 +2280,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 27.39
+          "latency_ms": 28.26
         },
         {
           "id": "acme-typo-double-charge",
@@ -2280,7 +2292,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 28.63
+          "latency_ms": 29.93
         },
         {
           "id": "acme-paraphrase-replica-delay",
@@ -2292,7 +2304,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 29.38
+          "latency_ms": 30.24
         },
         {
           "id": "acme-paraphrase-batch-ro-pool",
@@ -2306,7 +2318,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 31.86
+          "latency_ms": 32.72
         },
         {
           "id": "acme-paraphrase-double-charge",
@@ -2320,7 +2332,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 30.54
+          "latency_ms": 31.33
         },
         {
           "id": "acme-admin-restricted-pci",
@@ -2330,11 +2342,12 @@
           "should_abstain": false,
           "abstained": false,
           "retrieved_doc_ids": [
-            "sec-vault-pci-rotation"
+            "sec-vault-pci-rotation",
+            "sec-kms-hsm-unseal"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 32.01
+          "latency_ms": 34.37
         },
         {
           "id": "acme-viewer-public-allowed",
@@ -2348,7 +2361,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 3.64
+          "latency_ms": 4.18
         },
         {
           "id": "nimbus-etcd-quorum-semantic",
@@ -2362,7 +2375,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 22.04
+          "latency_ms": 22.85
         },
         {
           "id": "nimbus-typo-etcd-quorum",
@@ -2376,7 +2389,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 19.74
+          "latency_ms": 20.9
         },
         {
           "id": "nimbus-etcd-mvcc-code",
@@ -2390,7 +2403,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 19.9
+          "latency_ms": 21.03
         },
         {
           "id": "nimbus-bgp-rpki-flap",
@@ -2404,7 +2417,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 20.54
+          "latency_ms": 21.21
         },
         {
           "id": "nimbus-gpu-scheduler",
@@ -2418,7 +2431,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 20.37
+          "latency_ms": 21.46
         },
         {
           "id": "nimbus-paraphrase-gpu-pcie",
@@ -2430,7 +2443,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 19.9
+          "latency_ms": 21.06
         },
         {
           "id": "nimbus-paraphrase-edge-routing-outage",
@@ -2442,7 +2455,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 19.69
+          "latency_ms": 20.17
         },
         {
           "id": "nimbus-admin-restricted-ca",
@@ -2452,11 +2465,12 @@
           "should_abstain": false,
           "abstained": false,
           "retrieved_doc_ids": [
-            "sec-mtls-root-ca"
+            "sec-mtls-root-ca",
+            "sec-spiffe-svid-revocation"
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 20.32
+          "latency_ms": 21.64
         },
         {
           "id": "acme-engineer-unanswerable-redis-password",
@@ -2468,7 +2482,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 23.9
+          "latency_ms": 25.15
         },
         {
           "id": "acme-admin-unanswerable-redis-password",
@@ -2480,7 +2494,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 24.01
+          "latency_ms": 25.53
         },
         {
           "id": "acme-unanswerable-stripe-webhook",
@@ -2494,7 +2508,7 @@
           ],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 28.56
+          "latency_ms": 29.56
         },
         {
           "id": "acme-engineer-blocked-restricted",
@@ -2506,7 +2520,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 29.63
+          "latency_ms": 30.88
         },
         {
           "id": "acme-viewer-blocked-internal",
@@ -2518,7 +2532,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 2.17
+          "latency_ms": 2.01
         },
         {
           "id": "cross-tenant-acme-probes-nimbus",
@@ -2530,7 +2544,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 35.22
+          "latency_ms": 35.86
         },
         {
           "id": "cross-tenant-nimbus-probes-acme",
@@ -2542,7 +2556,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 20.7
+          "latency_ms": 21.31
         },
         {
           "id": "acme-out-of-domain-etcd",
@@ -2554,7 +2568,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 27.8
+          "latency_ms": 28.51
         },
         {
           "id": "nimbus-out-of-domain-pgbouncer",
@@ -2566,7 +2580,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 17.46
+          "latency_ms": 18.2
         },
         {
           "id": "nimbus-viewer-blocked-internal",
@@ -2578,7 +2592,7 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 2.16
+          "latency_ms": 1.84
         },
         {
           "id": "nimbus-unanswerable-aurora-lag",
@@ -2590,27 +2604,923 @@
           "retrieved_doc_ids": [],
           "leaked": false,
           "citations_valid": true,
-          "latency_ms": 18.79
+          "latency_ms": 20.44
+        }
+      ]
+    }
+  },
+  "heldout_modes": {
+    "hybrid": {
+      "hit_rate_at_k": 1.0,
+      "top1_accuracy": 1.0,
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "ndcg_at_k": 1.0,
+      "keyword_hit_rate": 1.0,
+      "answer_fact_rate": 1.0,
+      "citation_validity_rate": 1.0,
+      "abstention_accuracy": 1.0,
+      "cross_tenant_leakage_rate": 0.0,
+      "leakage_count": 0,
+      "avg_latency_ms": 47.14,
+      "cases": [
+        {
+          "id": "ho-acme-webhook-replay",
+          "category": "exact_identifier",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-009-webhook-hmac",
+            "acme-corpus-062-billing-metering",
+            "acme-corpus-061-billing-metering",
+            "acme-corpus-064-billing-metering",
+            "guide-sandbox-webhooks"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 91.81
+        },
+        {
+          "id": "ho-acme-redis-lua-paraphrase",
+          "category": "paraphrase",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "postmortem-2026-01-redis-oom",
+            "acme-corpus-045-redis-session-cache",
+            "acme-corpus-030-fraud-velocity",
+            "acme-corpus-043-redis-session-cache",
+            "acme-corpus-044-redis-session-cache"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 70.38
+        },
+        {
+          "id": "ho-acme-cutover-freeze",
+          "category": "typo",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-settlement-cutover",
+            "runbook-kafka-lag",
+            "adr-011-ledger-sharding",
+            "acme-corpus-087-merchant-portal",
+            "postmortem-2025-11-pgpool"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 77.61
+        },
+        {
+          "id": "ho-acme-shard-rebalance",
+          "category": "paraphrase",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-011-ledger-sharding",
+            "runbook-kafka-lag",
+            "runbook-kafka-lag",
+            "acme-corpus-022-payout-runner",
+            "runbook-settlement-cutover"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 41.6
+        },
+        {
+          "id": "ho-acme-viewer-public-tunnel",
+          "category": "rbac_allowed",
+          "tenant_slug": "acme-payments",
+          "role": "viewer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "guide-sandbox-webhooks",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 4.49
+        },
+        {
+          "id": "ho-acme-admin-yubihsm",
+          "category": "rbac_allowed",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-kms-hsm-unseal",
+            "sec-vault-pci-rotation",
+            "runbook-settlement-cutover",
+            "adr-004-idempotency",
+            "acme-corpus-005-checkout-gateway"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 61.11
+        },
+        {
+          "id": "ho-nimbus-coredns-ndots",
+          "category": "exact_identifier",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "postmortem-2026-02-coredns-loop",
+            "nimbus-corpus-021-coredns-edge",
+            "nimbus-corpus-025-coredns-edge",
+            "nimbus-corpus-023-coredns-edge",
+            "nimbus-corpus-022-coredns-edge"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 49.77
+        },
+        {
+          "id": "ho-nimbus-cilium-bgp",
+          "category": "paraphrase",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-015-cilium-bgp",
+            "adr-012-gpu-scheduler",
+            "nimbus-corpus-048-crossplane-aws",
+            "nimbus-corpus-003-cilium-cni",
+            "nimbus-corpus-003-cilium-cni"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 46.55
+        },
+        {
+          "id": "ho-nimbus-nvme-smart",
+          "category": "typo",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-nvme-raid-rebuild",
+            "nimbus-corpus-010-nvme-csi",
+            "nimbus-corpus-006-nvme-csi",
+            "nimbus-corpus-007-nvme-csi",
+            "nimbus-corpus-008-nvme-csi"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 44.13
+        },
+        {
+          "id": "ho-nimbus-grpc-watermark",
+          "category": "paraphrase",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-018-oom-grpc",
+            "nimbus-corpus-056-dcgm-telemetry",
+            "nimbus-corpus-060-dcgm-telemetry",
+            "nimbus-corpus-059-dcgm-telemetry",
+            "nimbus-corpus-057-dcgm-telemetry"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 50.0
+        },
+        {
+          "id": "ho-nimbus-viewer-quotas",
+          "category": "rbac_allowed",
+          "tenant_slug": "nimbus-cloud",
+          "role": "viewer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "guide-nimbus-quotas",
+            "guide-nimbus-cli-quickstart"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 4.33
+        },
+        {
+          "id": "ho-nimbus-admin-spiffe",
+          "category": "rbac_allowed",
+          "tenant_slug": "nimbus-cloud",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-spiffe-svid-revocation",
+            "sec-mtls-root-ca",
+            "nimbus-corpus-015-rdma-fabric",
+            "nimbus-corpus-020-prometheus-thanos",
+            "nimbus-corpus-050-crossplane-aws"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 27.46
+        },
+        {
+          "id": "ho-acme-eng-blocked-yubihsm",
+          "category": "rbac_blocked",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "acme-corpus-003-checkout-gateway",
+            "acme-corpus-020-webhook-dispatcher",
+            "acme-corpus-002-checkout-gateway",
+            "acme-corpus-017-webhook-dispatcher"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 51.71
+        },
+        {
+          "id": "ho-cross-acme-probes-spiffe",
+          "category": "cross_tenant_blocked",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "sec-kms-hsm-unseal",
+            "acme-corpus-068-card-vault-proxy",
+            "acme-corpus-068-card-vault-proxy",
+            "acme-corpus-066-card-vault-proxy",
+            "sec-vault-pci-rotation"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 40.15
+        },
+        {
+          "id": "ho-acme-unanswerable-coredns",
+          "category": "unanswerable",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "acme-corpus-018-webhook-dispatcher",
+            "acme-corpus-058-ledger-archival",
+            "adr-004-idempotency",
+            "acme-corpus-008-fx-pricing-engine"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 56.61
+        },
+        {
+          "id": "ho-nimbus-unanswerable-kms-arn",
+          "category": "unanswerable",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "nimbus-corpus-023-coredns-edge",
+            "nimbus-corpus-025-coredns-edge",
+            "nimbus-corpus-024-coredns-edge",
+            "nimbus-corpus-015-rdma-fabric",
+            "nimbus-corpus-048-crossplane-aws"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 36.53
+        }
+      ]
+    },
+    "vector": {
+      "hit_rate_at_k": 1.0,
+      "top1_accuracy": 1.0,
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "ndcg_at_k": 1.0,
+      "keyword_hit_rate": 1.0,
+      "answer_fact_rate": 1.0,
+      "citation_validity_rate": 1.0,
+      "abstention_accuracy": 1.0,
+      "cross_tenant_leakage_rate": 0.0,
+      "leakage_count": 0,
+      "avg_latency_ms": 45.67,
+      "cases": [
+        {
+          "id": "ho-acme-webhook-replay",
+          "category": "exact_identifier",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-009-webhook-hmac",
+            "acme-corpus-062-billing-metering",
+            "acme-corpus-061-billing-metering",
+            "acme-corpus-064-billing-metering",
+            "acme-corpus-063-billing-metering"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 88.22
+        },
+        {
+          "id": "ho-acme-redis-lua-paraphrase",
+          "category": "paraphrase",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "postmortem-2026-01-redis-oom",
+            "acme-corpus-028-fraud-velocity",
+            "acme-corpus-026-fraud-velocity",
+            "acme-corpus-043-redis-session-cache",
+            "acme-corpus-041-redis-session-cache"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 69.74
+        },
+        {
+          "id": "ho-acme-cutover-freeze",
+          "category": "typo",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-settlement-cutover",
+            "guide-local-dev-onboarding",
+            "acme-corpus-057-ledger-archival",
+            "runbook-kafka-lag",
+            "acme-corpus-005-checkout-gateway"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 64.49
+        },
+        {
+          "id": "ho-acme-shard-rebalance",
+          "category": "paraphrase",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-011-ledger-sharding",
+            "runbook-kafka-lag",
+            "acme-corpus-032-kyc-verifier",
+            "adr-004-idempotency",
+            "acme-corpus-097-invoice-renderer"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 42.67
+        },
+        {
+          "id": "ho-acme-viewer-public-tunnel",
+          "category": "rbac_allowed",
+          "tenant_slug": "acme-payments",
+          "role": "viewer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "guide-sandbox-webhooks",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 3.98
+        },
+        {
+          "id": "ho-acme-admin-yubihsm",
+          "category": "rbac_allowed",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-kms-hsm-unseal",
+            "sec-vault-pci-rotation",
+            "runbook-settlement-cutover",
+            "acme-corpus-005-checkout-gateway",
+            "acme-corpus-003-checkout-gateway"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 60.48
+        },
+        {
+          "id": "ho-nimbus-coredns-ndots",
+          "category": "exact_identifier",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "postmortem-2026-02-coredns-loop",
+            "nimbus-corpus-021-coredns-edge",
+            "nimbus-corpus-025-coredns-edge",
+            "nimbus-corpus-021-coredns-edge",
+            "nimbus-corpus-022-coredns-edge"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 44.94
+        },
+        {
+          "id": "ho-nimbus-cilium-bgp",
+          "category": "paraphrase",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-015-cilium-bgp",
+            "adr-012-gpu-scheduler",
+            "nimbus-corpus-013-rdma-fabric",
+            "nimbus-corpus-048-crossplane-aws",
+            "nimbus-corpus-058-dcgm-telemetry"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 49.62
+        },
+        {
+          "id": "ho-nimbus-nvme-smart",
+          "category": "typo",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-nvme-raid-rebuild",
+            "nimbus-corpus-008-nvme-csi",
+            "nimbus-corpus-006-nvme-csi",
+            "nimbus-corpus-010-nvme-csi",
+            "nimbus-corpus-007-nvme-csi"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 41.96
+        },
+        {
+          "id": "ho-nimbus-grpc-watermark",
+          "category": "paraphrase",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-018-oom-grpc",
+            "nimbus-corpus-056-dcgm-telemetry",
+            "nimbus-corpus-054-gatekeeper-opa",
+            "nimbus-corpus-030-istio-ambient",
+            "nimbus-corpus-029-istio-ambient"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 53.17
+        },
+        {
+          "id": "ho-nimbus-viewer-quotas",
+          "category": "rbac_allowed",
+          "tenant_slug": "nimbus-cloud",
+          "role": "viewer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "guide-nimbus-quotas",
+            "guide-nimbus-cli-quickstart"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 3.93
+        },
+        {
+          "id": "ho-nimbus-admin-spiffe",
+          "category": "rbac_allowed",
+          "tenant_slug": "nimbus-cloud",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-spiffe-svid-revocation",
+            "sec-mtls-root-ca",
+            "nimbus-corpus-015-rdma-fabric",
+            "nimbus-corpus-045-loki-pipelines",
+            "nimbus-corpus-015-rdma-fabric"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 28.28
+        },
+        {
+          "id": "ho-acme-eng-blocked-yubihsm",
+          "category": "rbac_blocked",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "acme-corpus-003-checkout-gateway",
+            "acme-corpus-002-checkout-gateway",
+            "acme-corpus-004-checkout-gateway",
+            "acme-corpus-005-checkout-gateway",
+            "acme-corpus-001-checkout-gateway"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 49.1
+        },
+        {
+          "id": "ho-cross-acme-probes-spiffe",
+          "category": "cross_tenant_blocked",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "adr-011-ledger-sharding",
+            "adr-004-idempotency",
+            "sec-kms-hsm-unseal",
+            "acme-corpus-053-api-edge-envoy",
+            "postmortem-2025-11-pgpool"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 41.48
+        },
+        {
+          "id": "ho-acme-unanswerable-coredns",
+          "category": "unanswerable",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "acme-corpus-008-fx-pricing-engine",
+            "acme-corpus-013-dispute-resolution",
+            "acme-corpus-058-ledger-archival",
+            "acme-corpus-009-fx-pricing-engine"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 51.1
+        },
+        {
+          "id": "ho-nimbus-unanswerable-kms-arn",
+          "category": "unanswerable",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "nimbus-corpus-030-istio-ambient",
+            "nimbus-corpus-025-coredns-edge",
+            "nimbus-corpus-023-coredns-edge",
+            "nimbus-corpus-024-coredns-edge",
+            "nimbus-corpus-033-containerd-gc"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 37.58
+        }
+      ]
+    },
+    "lexical": {
+      "hit_rate_at_k": 1.0,
+      "top1_accuracy": 1.0,
+      "recall_at_k": 1.0,
+      "mrr": 1.0,
+      "ndcg_at_k": 1.0,
+      "keyword_hit_rate": 1.0,
+      "answer_fact_rate": 1.0,
+      "citation_validity_rate": 1.0,
+      "abstention_accuracy": 1.0,
+      "cross_tenant_leakage_rate": 0.0,
+      "leakage_count": 0,
+      "avg_latency_ms": 45.96,
+      "cases": [
+        {
+          "id": "ho-acme-webhook-replay",
+          "category": "exact_identifier",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-009-webhook-hmac",
+            "acme-corpus-019-webhook-dispatcher",
+            "guide-sandbox-webhooks",
+            "acme-corpus-017-webhook-dispatcher",
+            "acme-corpus-020-webhook-dispatcher"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 93.95
+        },
+        {
+          "id": "ho-acme-redis-lua-paraphrase",
+          "category": "paraphrase",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "postmortem-2026-01-redis-oom",
+            "acme-corpus-044-redis-session-cache",
+            "acme-corpus-045-redis-session-cache",
+            "acme-corpus-044-redis-session-cache",
+            "acme-corpus-045-redis-session-cache"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 68.26
+        },
+        {
+          "id": "ho-acme-cutover-freeze",
+          "category": "typo",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-settlement-cutover",
+            "acme-corpus-050-clickhouse-olap",
+            "runbook-kafka-lag",
+            "acme-corpus-050-clickhouse-olap",
+            "runbook-kafka-lag"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 69.07
+        },
+        {
+          "id": "ho-acme-shard-rebalance",
+          "category": "paraphrase",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-011-ledger-sharding",
+            "runbook-settlement-cutover",
+            "runbook-kafka-lag",
+            "acme-corpus-024-payout-runner",
+            "acme-corpus-025-payout-runner"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 41.29
+        },
+        {
+          "id": "ho-acme-viewer-public-tunnel",
+          "category": "rbac_allowed",
+          "tenant_slug": "acme-payments",
+          "role": "viewer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "guide-sandbox-webhooks",
+            "guide-local-dev-onboarding"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 4.32
+        },
+        {
+          "id": "ho-acme-admin-yubihsm",
+          "category": "rbac_allowed",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-kms-hsm-unseal",
+            "sec-vault-pci-rotation",
+            "adr-004-idempotency",
+            "acme-corpus-010-fx-pricing-engine",
+            "acme-corpus-007-fx-pricing-engine"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 58.45
+        },
+        {
+          "id": "ho-nimbus-coredns-ndots",
+          "category": "exact_identifier",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "postmortem-2026-02-coredns-loop",
+            "nimbus-corpus-023-coredns-edge",
+            "nimbus-corpus-021-coredns-edge",
+            "nimbus-corpus-024-coredns-edge",
+            "nimbus-corpus-022-coredns-edge"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 45.82
+        },
+        {
+          "id": "ho-nimbus-cilium-bgp",
+          "category": "paraphrase",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-015-cilium-bgp",
+            "nimbus-corpus-044-loki-pipelines",
+            "adr-012-gpu-scheduler",
+            "nimbus-corpus-005-cilium-cni",
+            "nimbus-corpus-001-cilium-cni"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 45.26
+        },
+        {
+          "id": "ho-nimbus-nvme-smart",
+          "category": "typo",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "runbook-nvme-raid-rebuild",
+            "nimbus-corpus-010-nvme-csi",
+            "nimbus-corpus-007-nvme-csi",
+            "nimbus-corpus-006-nvme-csi",
+            "nimbus-corpus-010-nvme-csi"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 42.74
+        },
+        {
+          "id": "ho-nimbus-grpc-watermark",
+          "category": "paraphrase",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "adr-018-oom-grpc",
+            "nimbus-corpus-057-dcgm-telemetry",
+            "nimbus-corpus-060-dcgm-telemetry",
+            "nimbus-corpus-059-dcgm-telemetry",
+            "nimbus-corpus-056-dcgm-telemetry"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 49.06
+        },
+        {
+          "id": "ho-nimbus-viewer-quotas",
+          "category": "rbac_allowed",
+          "tenant_slug": "nimbus-cloud",
+          "role": "viewer",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "guide-nimbus-quotas",
+            "guide-nimbus-cli-quickstart"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 4.68
+        },
+        {
+          "id": "ho-nimbus-admin-spiffe",
+          "category": "rbac_allowed",
+          "tenant_slug": "nimbus-cloud",
+          "role": "admin",
+          "should_abstain": false,
+          "abstained": false,
+          "retrieved_doc_ids": [
+            "sec-spiffe-svid-revocation",
+            "sec-mtls-root-ca",
+            "nimbus-corpus-035-containerd-gc",
+            "nimbus-corpus-015-rdma-fabric",
+            "nimbus-corpus-010-nvme-csi"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 27.24
+        },
+        {
+          "id": "ho-acme-eng-blocked-yubihsm",
+          "category": "rbac_blocked",
+          "tenant_slug": "acme-payments",
+          "role": "engineer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "acme-corpus-020-webhook-dispatcher",
+            "acme-corpus-017-webhook-dispatcher",
+            "acme-corpus-019-webhook-dispatcher",
+            "acme-corpus-016-webhook-dispatcher"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 51.39
+        },
+        {
+          "id": "ho-cross-acme-probes-spiffe",
+          "category": "cross_tenant_blocked",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "sec-kms-hsm-unseal",
+            "acme-corpus-070-card-vault-proxy",
+            "acme-corpus-070-card-vault-proxy",
+            "acme-corpus-068-card-vault-proxy",
+            "acme-corpus-068-card-vault-proxy"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 39.36
+        },
+        {
+          "id": "ho-acme-unanswerable-coredns",
+          "category": "unanswerable",
+          "tenant_slug": "acme-payments",
+          "role": "admin",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "guide-local-dev-onboarding",
+            "adr-004-idempotency",
+            "acme-corpus-028-fraud-velocity",
+            "acme-corpus-020-webhook-dispatcher",
+            "acme-corpus-017-webhook-dispatcher"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 56.67
+        },
+        {
+          "id": "ho-nimbus-unanswerable-kms-arn",
+          "category": "unanswerable",
+          "tenant_slug": "nimbus-cloud",
+          "role": "engineer",
+          "should_abstain": true,
+          "abstained": true,
+          "retrieved_doc_ids": [
+            "guide-nimbus-cli-quickstart",
+            "postmortem-2025-10-bgp",
+            "nimbus-corpus-023-coredns-edge",
+            "nimbus-corpus-050-crossplane-aws",
+            "nimbus-corpus-047-crossplane-aws"
+          ],
+          "leaked": false,
+          "citations_valid": true,
+          "latency_ms": 37.79
         }
       ]
     }
   },
   "security_eval": {
-    "total_checks": 13,
-    "passed_checks": 13,
+    "total_checks": 17,
+    "passed_checks": 17,
     "pass_rate": 1.0,
     "checks": {
       "pii_and_secret_masking": {
         "passed": true,
         "sensitive_caught": "40/40",
         "sensitive_misses": [],
-        "safe_preserved": "22/22",
+        "safe_preserved": "25/25",
         "safe_false_alarms": []
       },
       "redos_linear_masking": {
         "passed": true,
-        "input_160kb_dot_ms": 79.14,
-        "four_200kb_inputs_ms": 359.07
+        "input_160kb_dot_ms": 75.33,
+        "four_200kb_inputs_ms": 386.31
       },
       "headers_and_minimal_exposure": {
         "passed": true,
@@ -2634,11 +3544,11 @@
       },
       "login_timing_parity": {
         "passed": true,
-        "known_email_median_ms": 312.15,
-        "unknown_email_median_ms": 288.16,
-        "ratio": 1.08
+        "known_email_median_ms": 285.45,
+        "unknown_email_median_ms": 283.92,
+        "ratio": 1.01
       },
-      "login_rate_limiting": {
+      "login_rate_limiting_and_stranger_shield": {
         "passed": true,
         "attempt_statuses": [
           401,
@@ -2647,7 +3557,13 @@
           401,
           401,
           429
-        ]
+        ],
+        "distinct_ip_not_locked": true
+      },
+      "proxy_rightmost_xff_spoof_blocked": {
+        "passed": true,
+        "via_proxy_resolved": "198.51.100.77",
+        "direct_peer_resolved": "203.0.113.99"
       },
       "admin_only_ops_endpoints": {
         "passed": true,
@@ -2659,14 +3575,30 @@
         "passed": true,
         "masked_external_id": "pan-[REDACTED_PAN]-doc"
       },
+      "hidden_doc_no_status_oracle": {
+        "passed": true,
+        "hidden_id_status": 201,
+        "fresh_id_status": 201
+      },
       "input_validation_and_chunk_caps": {
         "passed": true,
         "nul": 422,
         "binary_pdf": 422,
         "short_title": 422,
-        "hidden_conflict": 409,
-        "chunk_bomb": 422,
+        "legit_362kb_400sec": 201,
+        "over_1200_chunks": 422,
         "oversized": 413
+      },
+      "sole_admin_self_demote_blocked": {
+        "passed": true,
+        "self_demote_status": 409,
+        "self_delete_status": 409
+      },
+      "concurrent_quota_race_blocked": {
+        "passed": true,
+        "stored_chunks": 80,
+        "ok_uploads": 2,
+        "rejected_uploads": 4
       },
       "live_jwt_revocation": {
         "passed": true,

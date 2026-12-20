@@ -56,6 +56,25 @@ ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS max_visibility_tier TEXT NOT 
 
 ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS user_role TEXT NOT NULL DEFAULT 'unknown';
 
+ALTER TABLE login_attempts ADD COLUMN IF NOT EXISTS meta JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+-- Eliminate cross-tier external_id existence oracle by scoping uniqueness by visibility_tier
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'documents_tenant_id_external_id_key'
+    ) THEN
+        ALTER TABLE documents DROP CONSTRAINT documents_tenant_id_external_id_key;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'documents_tenant_tier_external_id_key'
+    ) THEN
+        ALTER TABLE documents
+            ADD CONSTRAINT documents_tenant_tier_external_id_key
+            UNIQUE (tenant_id, visibility_tier, external_id);
+    END IF;
+END $$;
+
 -- Backfill chunk metadata & chat_messages.user_id on legacy v1 databases
 UPDATE document_chunks dc
 SET title = CASE WHEN dc.title = '' THEN d.title ELSE dc.title END,

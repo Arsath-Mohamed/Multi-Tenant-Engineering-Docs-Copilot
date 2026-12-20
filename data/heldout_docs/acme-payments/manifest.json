@@ -1,0 +1,8 @@
+[
+  {"external_id": "adr-009-webhook-hmac", "title": "ADR-009: Webhook HMAC Replay Window", "service": "webhook-edge", "doc_type": "adr", "visibility_tier": "internal", "filename": "adr-009-webhook-hmac.md"},
+  {"external_id": "postmortem-2026-01-redis-oom", "title": "Postmortem PM-2026-01: Redis Lua Key Leak OOM", "service": "session-cache", "doc_type": "postmortem", "visibility_tier": "internal", "filename": "postmortem-2026-01-redis-oom.md"},
+  {"external_id": "runbook-settlement-cutover", "title": "Runbook: Nightly Settlement Cutover & Reconciliation", "service": "ledger-core", "doc_type": "runbook", "visibility_tier": "internal", "filename": "runbook-settlement-cutover.md"},
+  {"external_id": "adr-011-ledger-sharding", "title": "ADR-011: Merchant Account Shard Rebalancing", "service": "ledger-core", "doc_type": "adr", "visibility_tier": "internal", "filename": "adr-011-ledger-sharding.md"},
+  {"external_id": "guide-sandbox-webhooks", "title": "Guide: Local Webhook Tunnel Setup", "service": "dev-tooling", "doc_type": "guide", "visibility_tier": "public", "filename": "guide-sandbox-webhooks.md"},
+  {"external_id": "sec-kms-hsm-unseal", "title": "Security Runbook: YubiHSM Root Unseal Ceremony", "service": "vault-kms", "doc_type": "runbook", "visibility_tier": "restricted", "filename": "sec-kms-hsm-unseal.md"}
+]

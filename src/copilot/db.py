@@ -90,16 +90,16 @@ class DatabaseManager:
 
         self._app_pool = ConnectionPool(
             conninfo=self.app_dsn,
-            min_size=1,
-            max_size=12,
+            min_size=2,
+            max_size=24,
             open=True,
             configure=_configure_pgvector,
             kwargs={"row_factory": dict_row},
         )
         self._auth_pool = ConnectionPool(
             conninfo=self.auth_dsn,
-            min_size=1,
-            max_size=6,
+            min_size=2,
+            max_size=24,
             open=True,
             kwargs={"row_factory": dict_row},
         )

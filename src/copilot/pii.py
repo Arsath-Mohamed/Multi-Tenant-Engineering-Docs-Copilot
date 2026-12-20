@@ -10,9 +10,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-# Engineering identifier words that precede numeric IDs (prevents false positives on incident/job/trace/build IDs)
+# Engineering identifier/metric words that precede numeric IDs (supports snake_case *_id and space-separated IDs)
 _TECH_ID_PREFIX_RE = re.compile(
-    r"(?i)(?:incident|inc|job(?:\s+id)?|trace(?:\s+id)?|span(?:\s+id)?|kafka\s+offset|offset|build(?:\s+id)?|run(?:\s+id)?|commit|sha|digest|checksum|ticket|issue|pid|port|metric|partition|seq|sequence|req(?:uest)?(?:\s+id)?|order(?:\s+id)?)\s*[:#=-]?\s*$"
+    r"(?i)(?:[a-z0-9_]*_(?:id|uid|gid|pid|sid|tid|ts|ms|ns|num|cnt|count|size|bytes|len|offset|port|hash|digest|seq|code)|incident|inc|job(?:\s+id)?|trace(?:\s+id)?|span(?:\s+id)?|request(?:\s+id)?|req(?:\s+id)?|order(?:\s+id)?|user(?:\s+id)?|tenant(?:\s+id)?|session(?:\s+id)?|kafka\s+offset|offset|build(?:\s+id)?|run(?:\s+id)?|commit|sha|digest|checksum|ticket|issue|pid|port|metric|partition|seq|sequence|memory|mem|ram|heap|disk|quota|limit|capacity|bytes|size|epoch|timestamp|inode)\s*[:#=-]?\s*$"
+)
+_TECH_UNIT_SUFFIX_RE = re.compile(
+    r"(?i)^\s*(?:bytes?|bits?|kb|mb|gb|tb|kib|mib|gib|tib|ms|us|ns|secs?|seconds?|rows?|items?|chunks?|tokens?)\b"
 )
 
 # Team/role email local-parts that are operational aliases rather than personal PII
@@ -126,9 +129,15 @@ def _passes_luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
-def _has_tech_id_prefix(text: str, start_pos: int) -> bool:
-    prefix_window = text[max(0, start_pos - 32) : start_pos]
-    return bool(_TECH_ID_PREFIX_RE.search(prefix_window))
+def _has_tech_id_prefix(text: str, start_pos: int, end_pos: int | None = None) -> bool:
+    prefix_window = text[max(0, start_pos - 40) : start_pos]
+    if _TECH_ID_PREFIX_RE.search(prefix_window):
+        return True
+    if end_pos is not None:
+        suffix_window = text[end_pos : min(len(text), end_pos + 24)]
+        if _TECH_UNIT_SUFFIX_RE.match(suffix_window):
+            return True
+    return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,7 +261,7 @@ def mask_pii(text: str) -> RedactionResult:
     out = _sub(_NANP_PHONE_RE, "[REDACTED_PHONE]", "phone", out)
 
     def _bare_mobile_repl(m: re.Match[str]) -> str:
-        if _has_tech_id_prefix(out, m.start()):
+        if _has_tech_id_prefix(out, m.start(), m.end()):
             return m.group(0)
         counts["phone"] = counts.get("phone", 0) + 1
         return "[REDACTED_PHONE]"
@@ -260,7 +269,7 @@ def mask_pii(text: str) -> RedactionResult:
     out = _BARE_IN_MOBILE_RE.sub(_bare_mobile_repl, out)
 
     def _aadhaar_repl(m: re.Match[str]) -> str:
-        if _has_tech_id_prefix(out, m.start()):
+        if _has_tech_id_prefix(out, m.start(), m.end()):
             return m.group(0)
         counts["aadhaar"] = counts.get("aadhaar", 0) + 1
         return "[REDACTED_AADHAAR]"
@@ -269,7 +278,7 @@ def mask_pii(text: str) -> RedactionResult:
     out = _sub(_PAN_RE, "[REDACTED_PAN]", "pan", out)
 
     def _ssn_repl(m: re.Match[str]) -> str:
-        if _has_tech_id_prefix(out, m.start()):
+        if _has_tech_id_prefix(out, m.start(), m.end()):
             return m.group(0)
         counts["ssn"] = counts.get("ssn", 0) + 1
         return "[REDACTED_SSN]"

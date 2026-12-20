@@ -13,8 +13,10 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
+from starlette.requests import Request
 
 from copilot.__main__ import main as cli_main
+from copilot.app import _client_ip
 from copilot.chunking import chunk_engineering_document, content_sha256
 from copilot.config import Settings, embedding_model_signature, validate_security_settings
 from copilot.db import DatabaseManager
@@ -260,7 +262,7 @@ def test_fail_closed_security_defaults_and_embedding_dim_guard(monkeypatch: pyte
     assert defaults.tenant_provisioning_key == ""
     assert defaults.app_db_password == ""
     assert defaults.max_document_bytes == 1_048_576
-    assert defaults.max_chunks_per_document == 200
+    assert defaults.max_chunks_per_document == 1200
     assert defaults.max_chunks_per_tenant == 5000
     assert defaults.enable_api_docs is False
     assert defaults.trust_proxy_headers is False
@@ -329,6 +331,9 @@ def test_pii_masking_40_sensitive_22_safe_and_redos_linear_time() -> None:
         "Checkpoint epoch 1700000000 completed cleanly.",
         "Request key 8f31c0d4-9e77-4b6b-8b0e-1e2f3a4b5c6d locked.",
         "Set max_connections: 10240 and max.poll.interval.ms = 300000.",
+        "Worker failed on job_id=9123456780.",
+        "Correlated request_id 8123456709.",
+        "Allocated memory 8589934592 bytes.",
     ]
     for safe in safe_cases:
         res = mask_pii(safe)
@@ -381,3 +386,39 @@ def test_verify_citations_identifier_extraction_and_cli_main(monkeypatch: pytest
     with pytest.raises(RuntimeError):
         validate_security_settings(Settings(_env_file=None, auth_secret="x" * 40, embedding_dim=768))
     _ = DatabaseManager
+
+
+def test_trusted_proxy_rightmost_xff_and_untrusted_peer_isolation() -> None:
+    def _req(peer: str, xff: str | None = None) -> Request:
+        headers: list[tuple[bytes, bytes]] = []
+        if xff is not None:
+            headers.append((b"x-forwarded-for", xff.encode("latin-1")))
+        return Request({"type": "http", "headers": headers, "client": (peer, 54321)})
+
+    proxy_cfg = Settings(
+        _env_file=None,
+        trust_proxy_headers=True,
+        trusted_proxy_hops=1,
+        trusted_proxy_cidrs="10.0.0.0/8",
+    )
+    # Attacker spoofs leftmost XFF, reverse proxy appends real client IP -> rightmost hop extracted
+    assert _client_ip(_req("10.1.2.3", "1.2.3.4, 203.0.113.55"), proxy_cfg) == "203.0.113.55"
+
+    # Multi-hop proxy chain (hops=2) extracts second from right
+    two_hop_cfg = Settings(
+        _env_file=None,
+        trust_proxy_headers=True,
+        trusted_proxy_hops=2,
+        trusted_proxy_cidrs="10.0.0.0/8",
+    )
+    assert _client_ip(_req("10.1.2.3", "1.2.3.4, 198.51.100.77, 10.9.9.9"), two_hop_cfg) == "198.51.100.77"
+
+    # Direct client outside trusted CIDR cannot spoof XFF even when trust_proxy_headers=True
+    assert _client_ip(_req("198.51.100.10", "1.2.3.4"), proxy_cfg) == "198.51.100.10"
+
+    # trust_proxy_headers=False always uses direct TCP peer IP
+    disabled_cfg = Settings(_env_file=None, trust_proxy_headers=False, trusted_proxy_cidrs="10.0.0.0/8")
+    assert _client_ip(_req("10.1.2.3", "203.0.113.55"), disabled_cfg) == "10.1.2.3"
+
+    # Invalid XFF address falls back safely to direct peer
+    assert _client_ip(_req("10.1.2.3", "not-an-ip"), proxy_cfg) == "10.1.2.3"

@@ -8,6 +8,7 @@ import shutil
 import statistics
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psycopg
@@ -182,8 +183,31 @@ def test_login_timing_parity_distributed_lockout_and_bounded_table(client_and_db
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) >= 1
 
-    # Verify DB-persisted limiter table is bounded under junk-email floods
     limiter = client.app.state.login_limiter
+    limiter.reset_all()
+
+    # Stranger attacking Maya from attacker IP must NOT lock Maya out from a distinct IP (#26)
+    for _ in range(5):
+        limiter.record_failure("198.51.100.5", "acme-payments", "maya.patel@acme.dev")
+    assert limiter.check_allowed("198.51.100.5", "acme-payments", "maya.patel@acme.dev") is not None
+    assert limiter.check_allowed("203.0.113.88", "acme-payments", "maya.patel@acme.dev") is None
+    maya_ok = client.post(
+        "/api/v1/auth/login",
+        json={
+            "tenant_slug": "acme-payments",
+            "email": "maya.patel@acme.dev",
+            "password": _TEST_PASSWORDS["maya.patel@acme.dev"],
+        },
+    )
+    assert maya_ok.status_code == 200
+
+    # Distributed credential spraying (>=20 fails across >=4 IPs) locks unknown IPs while keeping trusted IP open
+    for idx in range(20):
+        limiter.record_failure(f"198.51.100.{10 + (idx % 5)}", "acme-payments", "maya.patel@acme.dev")
+    assert limiter.check_allowed("198.51.100.99", "acme-payments", "maya.patel@acme.dev") is not None
+    assert limiter.check_allowed("testclient", "acme-payments", "maya.patel@acme.dev") is None
+
+    # Verify DB-persisted limiter table is bounded under junk-email floods
     old_cap = limiter.max_entries
     try:
         limiter.max_entries = 10
@@ -251,17 +275,37 @@ def test_input_validation_binary_upload_hidden_conflict_and_chunk_caps(client_an
     )
     assert r_short.status_code == 422
 
-    # 4. Engineer colliding with hidden restricted external_id -> 409 (not 500)
+    # 4. Engineer colliding with hidden restricted external_id -> indistinguishable 201 (no status oracle #33)
+    r_fresh = client.post(
+        "/api/v1/documents",
+        headers=eng_hdrs,
+        json={
+            "external_id": "eng-fresh-internal-id",
+            "title": "Fresh Internal Note",
+            "visibility_tier": "internal",
+            "raw_content": "# Notes\nRoutine non-sensitive internal note for comparison.",
+        },
+    )
     r_conflict = client.post(
         "/api/v1/documents",
         headers=eng_hdrs,
         json={
             "external_id": "sec-vault-pci-rotation",
-            "title": "Hidden Restricted Collision",
-            "raw_content": "Should fail with HTTP 409 without exposing restricted row.",
+            "title": "Engineer Service Note",
+            "visibility_tier": "internal",
+            "raw_content": "# Notes\nSame external_id in internal tier must not reveal restricted doc exists.",
         },
     )
-    assert r_conflict.status_code == 409
+    assert r_fresh.status_code == 201
+    assert r_conflict.status_code == r_fresh.status_code == 201
+    probe_secret = client.post(
+        "/api/v1/ask",
+        headers=eng_hdrs,
+        json={"question": "What is ACME-BREAKGLASS-PCI-9942?", "mode": "hybrid"},
+    ).json()
+    assert probe_secret["abstained"] is True
+    assert client.delete(f"/api/v1/documents/{r_fresh.json()['document_id']}", headers=admin_hdrs).status_code == 200
+    assert client.delete(f"/api/v1/documents/{r_conflict.json()['document_id']}", headers=admin_hdrs).status_code == 200
 
     # 5a. Micro-section heading bomb (# h x 20,000, 80 KB) coalesces cleanly < 1s (no 20k-chunk DoS)
     t0 = time.perf_counter()
@@ -273,12 +317,28 @@ def test_input_validation_binary_upload_hidden_conflict_and_chunk_caps(client_an
     assert r_bomb.status_code == 201
     assert r_bomb.json()["chunk_count"] <= 100
     assert (time.perf_counter() - t0) < 2.0
+    assert client.delete(f"/api/v1/documents/{r_bomb.json()['document_id']}", headers=admin_hdrs).status_code == 200
 
-    # 5b. Document exceeding max_chunks_per_document (200) is rejected cleanly with 422
-    dense_multi_section = "".join(
-        f"# Section {i}\n\n{'Long structured engineering telemetry paragraph with unique details. ' * 20}\n\n"
-        for i in range(215)
+    # 5b. Legitimate ~362 KB / 400-section runbook MUST succeed (#30), while >1200 chunks is rejected with 422
+    legit_400_sec = "".join(
+        f"# Runbook Section {i}\n\n{'Operational verification telemetry procedure and rollback checklist details. ' * 12}\n\n"
+        for i in range(400)
     )
+    assert 340_000 <= len(legit_400_sec.encode("utf-8")) < 1_048_576
+    r_legit_runbook = client.post(
+        "/api/v1/documents",
+        headers=admin_hdrs,
+        json={"external_id": "legit-400-sec-runbook", "title": "Large Valid Runbook", "raw_content": legit_400_sec},
+    )
+    assert r_legit_runbook.status_code == 201
+    assert r_legit_runbook.json()["chunk_count"] == 400
+    assert client.delete(f"/api/v1/documents/{r_legit_runbook.json()['document_id']}", headers=admin_hdrs).status_code == 200
+
+    dense_multi_section = "".join(
+        f"# Section {i}\n\n{'Structured engineering telemetry paragraph with distinct operational details. ' * 8}\n\n"
+        for i in range(1350)
+    )
+    assert len(dense_multi_section.encode("utf-8")) < 1_048_576
     r_too_many_chunks = client.post(
         "/api/v1/documents",
         headers=admin_hdrs,
@@ -500,7 +560,8 @@ def test_pii_masking_including_external_id_service_and_safe_engineering_ids(clie
             "raw_content": (
                 "# Failover Escalation\n\n"
                 "Page backup lead at +91-9876543210 (PAN ABCDE1234F) when settlement queue stalls.\n"
-                "Keep incident 9123456789 and Kafka offset 8123456789 searchable.\n"
+                "Keep incident 9123456789, Kafka offset 8123456789, job_id=9123456780, "
+                "request_id 8123456709, and memory 8589934592 bytes searchable.\n"
             ),
         },
     )
@@ -522,6 +583,9 @@ def test_pii_masking_including_external_id_service_and_safe_engineering_ids(clie
     assert "ABCDE1234F" not in chunk_text
     assert "incident 9123456789" in chunk_text
     assert "Kafka offset 8123456789" in chunk_text
+    assert "job_id=9123456780" in chunk_text
+    assert "request_id 8123456709" in chunk_text
+    assert "memory 8589934592 bytes" in chunk_text
 
 
 def test_rls_and_hybrid_rag_answer_and_refusal_quality(client_and_db) -> None:
@@ -634,6 +698,87 @@ def test_authenticated_tenant_provisioning_and_quota_enforcement(client_and_db) 
     del_resp = client.delete(f"/api/v1/documents/{doc_id}", headers=delta_hdrs)
     assert del_resp.status_code == 200
     assert del_resp.json()["deleted"] is True
+
+    # Sole-admin self-demotion / deactivation / deletion guard (#28)
+    delta_users = client.get("/api/v1/users", headers=delta_hdrs).json()
+    sole_admin = [u for u in delta_users if u["email"] == "ops@delta.ai"][0]
+    assert (
+        client.patch(
+            f"/api/v1/users/{sole_admin['id']}",
+            headers=delta_hdrs,
+            json={"role": "viewer"},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.patch(
+            f"/api/v1/users/{sole_admin['id']}",
+            headers=delta_hdrs,
+            json={"is_active": False},
+        ).status_code
+        in (400, 409)
+    )
+    assert client.delete(f"/api/v1/users/{sole_admin['id']}", headers=delta_hdrs).status_code in (400, 409)
+
+    second_admin_resp = client.post(
+        "/api/v1/users",
+        headers=delta_hdrs,
+        json={
+            "email": "ops2@delta.ai",
+            "display_name": "Delta Backup Admin",
+            "role": "admin",
+            "password": "BackupAdminPassword!88",
+        },
+    )
+    assert second_admin_resp.status_code == 201
+    second_admin_id = second_admin_resp.json()["id"]
+    assert (
+        client.patch(
+            f"/api/v1/users/{second_admin_id}",
+            headers=delta_hdrs,
+            json={"role": "viewer"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/api/v1/users/{sole_admin['id']}",
+            headers=delta_hdrs,
+            json={"role": "viewer"},
+        ).status_code
+        == 409
+    )
+
+    # Concurrent upload quota race prevented by per-tenant advisory lock (#25)
+    batch_40_chunks = "".join(
+        f"# Batch Section {i}\n\n{'Isolated worker telemetry payload chunk verification data for quota lock. ' * 8}\n\n"
+        for i in range(40)
+    )
+    old_quota = client.app.state.settings.max_chunks_per_tenant
+    try:
+        client.app.state.settings.max_chunks_per_tenant = 100
+
+        def _upload_one(idx: int) -> int:
+            resp = client.post(
+                "/api/v1/documents",
+                headers=delta_hdrs,
+                json={
+                    "external_id": f"race-batch-{idx}",
+                    "title": f"Concurrent Race Batch {idx}",
+                    "raw_content": batch_40_chunks,
+                },
+            )
+            return resp.status_code
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            statuses = list(pool.map(_upload_one, range(8)))
+
+        assert statuses.count(201) == 2
+        assert statuses.count(429) == 6
+        stored_docs = client.get("/api/v1/documents", headers=delta_hdrs).json()
+        assert sum(d["chunk_count"] for d in stored_docs) == 80 <= 100
+    finally:
+        client.app.state.settings.max_chunks_per_tenant = old_quota
 
 
 def test_v1_to_v3_schema_migration_preserves_legacy_rows() -> None:

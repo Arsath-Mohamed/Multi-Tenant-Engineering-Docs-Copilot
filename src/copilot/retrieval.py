@@ -182,8 +182,8 @@ class HybridRetriever:
                 (
                     CASE WHEN v.vector_rank IS NOT NULL THEN (%(vec_weight)s::float8 / (%(rrf_k)s::float8 + v.vector_rank)) ELSE 0.0 END
                     + CASE WHEN l.lexical_rank IS NOT NULL THEN (%(lex_weight)s::float8 / (%(rrf_k)s::float8 + l.lexical_rank)) ELSE 0.0 END
-                    + COALESCE(v.vector_score, 0.0) * 0.06
-                    + LEAST(COALESCE(l.lexical_score, 0.0), 1.0) * 0.12
+                    + COALESCE(v.vector_score, 0.0) * 0.005
+                    + LEAST(COALESCE(l.lexical_score, 0.0), 1.0) * 0.015
                 ) AS rrf_score
             FROM vector_candidates v
             FULL OUTER JOIN lexical_candidates l ON v.chunk_id = l.chunk_id

@@ -60,15 +60,19 @@ class Settings(BaseSettings):
     )
     login_max_attempts: int = 5
     login_ip_max_attempts: int = 50
+    login_distributed_attempts: int = 20
+    login_distributed_min_ips: int = 4
     login_window_seconds: int = 300
     login_lockout_seconds: int = 300
     rate_limit_max_entries: int = 10_000
     trust_proxy_headers: bool = False
+    trusted_proxy_hops: int = 1
+    trusted_proxy_cidrs: str = "127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128"
     enable_api_docs: bool = False
 
     # Upload & chunk quotas
     max_document_bytes: int = 1_048_576
-    max_chunks_per_document: int = 200
+    max_chunks_per_document: int = 1200
     max_chunks_per_tenant: int = 5000
 
     # Embedding & generation providers
@@ -81,7 +85,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
 
     # Hybrid retrieval & grounding thresholds
-    hybrid_rrf_k: int = 15
+    hybrid_rrf_k: int = 30
     hybrid_vector_weight: float = 0.50
     hybrid_lexical_weight: float = 0.50
     min_relevance_rrf: float = 0.008

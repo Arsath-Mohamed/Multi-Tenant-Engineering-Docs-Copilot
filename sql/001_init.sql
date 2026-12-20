@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS documents (
     embedding_model TEXT NOT NULL DEFAULT 'local:technical-v1:384',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (tenant_id, external_id)
+    UNIQUE (tenant_id, visibility_tier, external_id)
 );
 
 CREATE TABLE IF NOT EXISTS document_chunks (
@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS login_attempts (
     fail_count INTEGER NOT NULL DEFAULT 0,
     window_start TIMESTAMPTZ NOT NULL DEFAULT now(),
     locked_until TIMESTAMPTZ,
+    meta JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
