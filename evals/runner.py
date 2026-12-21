@@ -451,6 +451,7 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
             auth_secret=cfg.auth_secret,
             trust_proxy_headers=True,
             trusted_proxy_hops=1,
+            trusted_proxy_cidrs="10.0.0.5/32",
         )
         spoof_via_proxy = StarletteRequest(
             {
@@ -461,19 +462,22 @@ def run_security_evals(cfg: Settings, passwords_by_email: dict[str, str]) -> dic
                 "headers": [(b"x-forwarded-for", b"1.2.3.4, 5.6.7.8, 198.51.100.77")],
             }
         )
-        spoof_direct = StarletteRequest(
+        spoof_untrusted_rfc1918 = StarletteRequest(
             {
                 "type": "http",
                 "method": "POST",
                 "path": "/api/v1/auth/login",
-                "client": ("203.0.113.99", 54321),
+                "client": ("10.0.0.99", 54321),
                 "headers": [(b"x-forwarded-for", b"127.0.0.1")],
             }
         )
         ip_via_proxy = _client_ip(spoof_via_proxy, proxy_cfg)
-        ip_direct = _client_ip(spoof_direct, proxy_cfg)
+        ip_direct = _client_ip(
+            spoof_untrusted_rfc1918,
+            Settings(_env_file=None, auth_secret=cfg.auth_secret, trust_proxy_headers=True),
+        )
         checks["proxy_rightmost_xff_spoof_blocked"] = {
-            "passed": ip_via_proxy == "198.51.100.77" and ip_direct == "203.0.113.99",
+            "passed": ip_via_proxy == "198.51.100.77" and ip_direct == "10.0.0.99",
             "via_proxy_resolved": ip_via_proxy,
             "direct_peer_resolved": ip_direct,
         }

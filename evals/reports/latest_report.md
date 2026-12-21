@@ -1,6 +1,6 @@
 # Multi-Tenant Engineering Docs Copilot — RAG & Security Evaluation Report
 
-- Generated: `2026-12-20T15:49:12.991200+00:00`
+- Generated: `2026-12-21T07:30:02.045214+00:00`
 - Dev Dataset: `golden_eval.json` (30 cases, top_k=5)
 - Held-Out Unseen Dataset: `held_out_eval.json` (16 cases over hand-authored non-template docs)
 - Corpus Scale: 182 documents / 344 chunks across tenants
@@ -10,32 +10,32 @@
 
 | Configuration | Hit Rate@5 | Top-1 Acc | MRR | nDCG@5 | Fact Hit Rate | Citation Valid | Abstention Acc | Leakage Rate | Avg Latency (ms) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `hybrid` | 1.000 | 0.789 | 0.879 | 0.909 | 0.921 | 1.000 | 1.000 | 0.000 | 49.58 |
-| `vector` | 0.842 | 0.789 | 0.816 | 0.823 | 0.737 | 0.842 | 0.900 | 0.000 | 51.15 |
-| `lexical` | 0.947 | 0.842 | 0.895 | 0.908 | 0.886 | 1.000 | 1.000 | 0.000 | 56.49 |
-| `baseline_hybrid_naive_gate` | 0.842 | 0.789 | 0.816 | 0.823 | 0.737 | 0.842 | 0.867 | 0.000 | 28.90 |
-| `baseline_lexical_strict_and` | 0.684 | 0.684 | 0.684 | 0.684 | 0.649 | 0.684 | 0.800 | 0.000 | 26.06 |
+| `hybrid` | 1.000 | 0.789 | 0.879 | 0.909 | 0.921 | 1.000 | 1.000 | 0.000 | 55.65 |
+| `vector` | 0.842 | 0.789 | 0.816 | 0.823 | 0.737 | 0.842 | 0.900 | 0.000 | 55.89 |
+| `lexical` | 0.947 | 0.842 | 0.895 | 0.908 | 0.886 | 1.000 | 1.000 | 0.000 | 55.05 |
+| `baseline_hybrid_naive_gate` | 0.842 | 0.789 | 0.816 | 0.823 | 0.737 | 0.842 | 0.867 | 0.000 | 30.88 |
+| `baseline_lexical_strict_and` | 0.684 | 0.684 | 0.684 | 0.684 | 0.649 | 0.684 | 0.800 | 0.000 | 30.34 |
 
 ## Held-Out Out-of-Sample Benchmark (`held_out_eval.json`, No Weight Tuning)
 
 | Configuration | Hit Rate@5 | Top-1 Acc | MRR | nDCG@5 | Fact Hit Rate | Citation Valid | Abstention Acc | Leakage Rate | Avg Latency (ms) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `hybrid` | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.000 | 50.51 |
-| `vector` | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.000 | 49.40 |
-| `lexical` | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.000 | 49.89 |
+| `hybrid` | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.000 | 51.98 |
+| `vector` | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.000 | 47.34 |
+| `lexical` | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.000 | 52.39 |
 
 ## Security & Privacy Controls (17/17 passed)
 
 | Check | Passed | Details |
 |---|---|---|
 | `pii_and_secret_masking` | PASS | sensitive_caught=40/40, sensitive_misses=[], safe_preserved=25/25, safe_false_alarms=[] |
-| `redos_linear_masking` | PASS | input_160kb_dot_ms=73.27, four_200kb_inputs_ms=378.47 |
+| `redos_linear_masking` | PASS | input_160kb_dot_ms=96.92, four_200kb_inputs_ms=499.6 |
 | `headers_and_minimal_exposure` | PASS | health_body={'status': 'ok'}, docs_status=404, openapi_status=404, security_headers_ok=True |
 | `auth_and_enumeration_closed` | PASS | enum_status=404, passwordless_status=422, unauth_tenant_status=403 |
 | `malformed_jwt_header_no_500` | PASS | list_header_status=401, null_header_status=401 |
-| `login_timing_parity` | PASS | known_email_median_ms=302.0, unknown_email_median_ms=300.53, ratio=1.0 |
+| `login_timing_parity` | PASS | known_email_median_ms=330.87, unknown_email_median_ms=306.66, ratio=1.08 |
 | `login_rate_limiting_and_stranger_shield` | PASS | attempt_statuses=[401, 401, 401, 401, 401, 429], distinct_ip_not_locked=True |
-| `proxy_rightmost_xff_spoof_blocked` | PASS | via_proxy_resolved=198.51.100.77, direct_peer_resolved=203.0.113.99 |
+| `proxy_rightmost_xff_spoof_blocked` | PASS | via_proxy_resolved=198.51.100.77, direct_peer_resolved=10.0.0.99 |
 | `admin_only_ops_endpoints` | PASS | eval_non_admin=403, rls_non_admin=403, rls_admin=200 |
 | `external_id_and_service_masked` | PASS | masked_external_id=pan-[REDACTED_PAN]-doc |
 | `hidden_doc_no_status_oracle` | PASS | hidden_id_status=201, fresh_id_status=201 |

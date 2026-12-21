@@ -8,6 +8,7 @@ from typing import Any
 
 import psycopg
 from pgvector import Vector
+from psycopg_pool import PoolTimeout
 
 from copilot.chunking import chunk_engineering_document, content_sha256
 from copilot.config import Settings, embedding_model_signature
@@ -24,6 +25,10 @@ class DocumentConflictError(Exception):
 
 class TenantQuotaExceededError(Exception):
     """Raised when tenant chunk quota is exceeded."""
+
+
+class DatabaseBusyError(Exception):
+    """Raised when concurrent database contention or pool saturation requires retry."""
 
 
 class IngestionService:
@@ -91,27 +96,26 @@ class IngestionService:
             raise ValueError("Document produced zero indexable chunks")
 
         try:
+            # Phase A: quick read-only check for unchanged doc or obvious quota overflow (no advisory lock)
             with self.db.tenant_connection(ctx) as conn:
-                # Serialize concurrent chunk quota checks and writes per tenant
-                conn.execute(
-                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                    (str(ctx.tenant_id),),
-                )
-                existing = conn.execute(
+                existing_rows = conn.execute(
                     """
-                    SELECT id, content_hash, chunk_count, embedding_model
+                    SELECT id, visibility_tier, content_hash, chunk_count, embedding_model
                     FROM documents
-                    WHERE tenant_id = %s AND visibility_tier = %s AND external_id = %s
+                    WHERE tenant_id = %s AND external_id = %s
+                    ORDER BY updated_at DESC
                     """,
-                    (ctx.tenant_id, req.visibility_tier, clean_ext),
-                ).fetchone()
+                    (ctx.tenant_id, clean_ext),
+                ).fetchall()
 
                 if (
-                    existing
-                    and existing["content_hash"] == doc_hash
-                    and existing["embedding_model"] == self.model_signature
+                    len(existing_rows) == 1
+                    and existing_rows[0]["visibility_tier"] == req.visibility_tier
+                    and existing_rows[0]["content_hash"] == doc_hash
+                    and existing_rows[0]["embedding_model"] == self.model_signature
                     and not req.force
                 ):
+                    existing = existing_rows[0]
                     conn.execute(
                         """
                         INSERT INTO audit_logs (
@@ -136,26 +140,63 @@ class IngestionService:
                         pii_redactions=redactions,
                     )
 
-                # Enforce per-tenant chunk quota before computing embeddings
                 tenant_chunk_count = int(
                     conn.execute("SELECT count(*) AS cnt FROM document_chunks").fetchone()["cnt"]
                 )
-                old_chunks = int(existing["chunk_count"]) if existing else 0
+                old_chunks_pre = sum(int(r["chunk_count"]) for r in existing_rows)
+                projected_pre = tenant_chunk_count - old_chunks_pre + len(chunks)
+                if projected_pre > self.settings.max_chunks_per_tenant:
+                    raise TenantQuotaExceededError(
+                        f"Tenant chunk quota exceeded ({projected_pre} > {self.settings.max_chunks_per_tenant})"
+                    )
+
+            # Phase B: compute embeddings outside Postgres connection and lock
+            embed_inputs = [
+                f"{clean_title}\nService: {clean_svc} | Type: {req.doc_type}\nSection: {c.section_path}\n{c.content}"
+                for c in chunks
+            ]
+            vectors = self.embedder.embed_documents(embed_inputs)
+
+            # Phase C: fast atomic transaction under per-tenant advisory lock
+            with self.db.tenant_connection(ctx) as conn:
+                conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    (str(ctx.tenant_id),),
+                )
+                existing_rows = conn.execute(
+                    """
+                    SELECT id, visibility_tier, content_hash, chunk_count, embedding_model
+                    FROM documents
+                    WHERE tenant_id = %s AND external_id = %s
+                    ORDER BY updated_at DESC
+                    """,
+                    (ctx.tenant_id, clean_ext),
+                ).fetchall()
+
+                tenant_chunk_count = int(
+                    conn.execute("SELECT count(*) AS cnt FROM document_chunks").fetchone()["cnt"]
+                )
+                old_chunks = sum(int(r["chunk_count"]) for r in existing_rows)
                 projected = tenant_chunk_count - old_chunks + len(chunks)
                 if projected > self.settings.max_chunks_per_tenant:
                     raise TenantQuotaExceededError(
                         f"Tenant chunk quota exceeded ({projected} > {self.settings.max_chunks_per_tenant})"
                     )
 
-                embed_inputs = [
-                    f"{clean_title}\nService: {clean_svc} | Type: {req.doc_type}\nSection: {c.section_path}\n{c.content}"
-                    for c in chunks
-                ]
-                vectors = self.embedder.embed_documents(embed_inputs)
-
-                if existing:
-                    doc_id = existing["id"]
+                if existing_rows:
+                    primary = next(
+                        (r for r in existing_rows if r["visibility_tier"] == req.visibility_tier),
+                        existing_rows[0],
+                    )
+                    doc_id = primary["id"]
                     status_label = "updated"
+                    # Delete any other visible tier copies first so tier reclassification never duplicates or leaves weaker tier readable
+                    extra_ids = [r["id"] for r in existing_rows if r["id"] != doc_id]
+                    if extra_ids:
+                        conn.execute(
+                            "DELETE FROM documents WHERE tenant_id = %s AND id = ANY(%s)",
+                            (ctx.tenant_id, extra_ids),
+                        )
                     conn.execute(
                         """
                         UPDATE documents
@@ -287,6 +328,10 @@ class IngestionService:
                     content_hash=doc_hash,
                     pii_redactions=redactions,
                 )
+        except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled, PoolTimeout) as exc:
+            raise DatabaseBusyError(
+                "Database temporarily busy under concurrent ingestion load; please retry."
+            ) from exc
         except psycopg.errors.UniqueViolation as exc:
             # Occurs if an engineer collides with a hidden restricted document external_id
             raise DocumentConflictError(

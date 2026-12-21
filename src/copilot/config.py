@@ -67,15 +67,19 @@ class Settings(BaseSettings):
     rate_limit_max_entries: int = 10_000
     trust_proxy_headers: bool = False
     trusted_proxy_hops: int = 1
-    trusted_proxy_cidrs: str = "127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128"
+    trusted_proxy_cidrs: str = "127.0.0.1/32,::1/128"
     enable_api_docs: bool = False
 
-    # Upload & chunk quotas
+    # Upload, extractor DoS caps & chunk quotas
     max_document_bytes: int = 1_048_576
     max_chunks_per_document: int = 1200
     max_chunks_per_tenant: int = 5000
     max_pdf_pages: int = 100
+    max_pdf_text_ops: int = 25_000
+    max_docx_elements: int = 15_000
+    max_extract_seconds: float = 3.0
     max_extracted_text_bytes: int = 2_097_152
+    upload_rate_limit_per_minute: int = 60
 
     # Embedding & generation providers
     embedding_provider: Literal["local", "gemini"] = "local"

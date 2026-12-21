@@ -13,13 +13,20 @@ import psycopg
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from psycopg_pool import PoolTimeout
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from copilot.config import Settings, get_settings, validate_security_settings
 from copilot.db import DatabaseManager
 from copilot.embeddings import create_embedder
 from copilot.extractors import DocumentExtractionError, extract_document_text
-from copilot.ingestion import DocumentConflictError, IngestionService, TenantQuotaExceededError
+from copilot.ingestion import (
+    DatabaseBusyError,
+    DocumentConflictError,
+    IngestionService,
+    TenantQuotaExceededError,
+)
 from copilot.rag import CopilotRAGService
 from copilot.retrieval import HybridRetriever
 from copilot.schemas import (
@@ -43,6 +50,7 @@ from copilot.schemas import (
 )
 from copilot.security import (
     PostgresLoginRateLimiter,
+    PostgresUploadRateLimiter,
     TenantContext,
     VisibilityTier,
     create_access_token,
@@ -138,6 +146,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             lockout_seconds=resolved_settings.login_lockout_seconds,
             max_entries=resolved_settings.rate_limit_max_entries,
         )
+        upload_limiter = PostgresUploadRateLimiter(
+            db=db,
+            max_per_minute=resolved_settings.upload_rate_limit_per_minute,
+            max_entries=resolved_settings.rate_limit_max_entries,
+        )
 
         application.state.settings = resolved_settings
         application.state.db = db
@@ -146,6 +159,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.retriever = retriever
         application.state.rag = rag
         application.state.login_limiter = limiter
+        application.state.upload_limiter = upload_limiter
 
         if resolved_settings.auto_seed:
             seed_tenants_and_docs(db=db, ingestion=ingestion)
@@ -549,6 +563,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rows = ingestion.list_documents(ctx)
         return [DocumentSummary(**r) for r in rows]
 
+    def _check_upload_rate_limit(request: Request, ctx: TenantContext) -> None:
+        upload_limiter: PostgresUploadRateLimiter = request.app.state.upload_limiter
+        retry_after = upload_limiter.check_and_record(ctx.tenant_id, ctx.user_id)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Upload rate limit exceeded. Wait before submitting additional documents.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
     def _run_ingest(ingestion: IngestionService, ctx: TenantContext, req: DocumentIngestRequest) -> DocumentIngestResponse:
         try:
             return ingestion.ingest_document(ctx, req)
@@ -556,6 +580,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except TenantQuotaExceededError as exc:
             raise HTTPException(status_code=429, detail=str(exc)) from exc
+        except (DatabaseBusyError, PoolTimeout) as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=str(exc),
+                headers={"Retry-After": "2"},
+            ) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -579,6 +609,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     f"{resolved_settings.max_document_bytes} bytes."
                 ),
             )
+        _check_upload_rate_limit(request, ctx)
         ingestion: IngestionService = request.app.state.ingestion
         return _run_ingest(ingestion, ctx, payload)
 
@@ -612,32 +643,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
 
         raw_bytes = bytes(chunks_buf)
-        try:
-            raw_text = extract_document_text(
-                raw_bytes,
-                filename=file.filename,
-                content_type=file.content_type,
-                max_pdf_pages=resolved_settings.max_pdf_pages,
-                max_extracted_bytes=resolved_settings.max_extracted_text_bytes,
-            )
-        except DocumentExtractionError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        try:
-            req = DocumentIngestRequest(
-                external_id=external_id,
-                title=title,
-                service=service,
-                doc_type=doc_type,
-                visibility_tier=visibility_tier,
-                source_uri=f"upload://{file.filename or external_id}",
-                raw_content=raw_text,
-            )
-        except ValidationError as exc:
-            raise HTTPException(status_code=422, detail=exc.errors()) from exc
-
         ingestion: IngestionService = request.app.state.ingestion
-        return _run_ingest(ingestion, ctx, req)
+
+        def _extract_and_ingest() -> DocumentIngestResponse:
+            _check_upload_rate_limit(request, ctx)
+            try:
+                raw_text = extract_document_text(
+                    raw_bytes,
+                    filename=file.filename,
+                    content_type=file.content_type,
+                    max_pdf_pages=resolved_settings.max_pdf_pages,
+                    max_extracted_bytes=resolved_settings.max_extracted_text_bytes,
+                    max_pdf_text_ops=resolved_settings.max_pdf_text_ops,
+                    max_docx_elements=resolved_settings.max_docx_elements,
+                    max_extract_seconds=resolved_settings.max_extract_seconds,
+                )
+            except DocumentExtractionError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+            try:
+                req = DocumentIngestRequest(
+                    external_id=external_id,
+                    title=title,
+                    service=service,
+                    doc_type=doc_type,
+                    visibility_tier=visibility_tier,
+                    source_uri=f"upload://{file.filename or external_id}",
+                    raw_content=raw_text,
+                )
+            except ValidationError as exc:
+                raise HTTPException(status_code=422, detail=exc.errors()) from exc
+
+            return _run_ingest(ingestion, ctx, req)
+
+        return await run_in_threadpool(_extract_and_ingest)
 
     @application.get("/api/v1/documents/{document_id}/chunks")
     def get_document_chunks(

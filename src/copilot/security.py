@@ -316,6 +316,67 @@ class PostgresLoginRateLimiter:
             conn.execute("DELETE FROM login_attempts")
 
 
+class PostgresUploadRateLimiter:
+    """Bounded, DB-persisted per-user upload/ingest rate limiter across workers."""
+
+    def __init__(
+        self,
+        db: DatabaseManager,
+        max_per_minute: int = 60,
+        window_seconds: int = 60,
+        max_entries: int = 10_000,
+    ) -> None:
+        self.db = db
+        self.max_per_minute = max_per_minute
+        self.window_seconds = window_seconds
+        self.max_entries = max_entries
+
+    @staticmethod
+    def _bucket_key(tenant_id: UUID, user_id: UUID) -> str:
+        return hashlib.sha256(f"upload:{tenant_id}:{user_id}".encode()).hexdigest()
+
+    def check_and_record(self, tenant_id: UUID, user_id: UUID) -> int | None:
+        """Record an upload attempt; return Retry-After seconds if rate exceeded."""
+        if self.max_per_minute <= 0:
+            return None
+        now = datetime.now(UTC)
+        key_hash = self._bucket_key(tenant_id, user_id)
+        cutoff = now - timedelta(seconds=self.window_seconds)
+        with self.db.auth_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT fail_count, window_start
+                FROM login_attempts
+                WHERE key_hash = %s
+                FOR UPDATE
+                """,
+                (key_hash,),
+            ).fetchone()
+            if row is None or row["window_start"] < cutoff:
+                new_cnt = 1
+                win_start = now
+            else:
+                new_cnt = int(row["fail_count"]) + 1
+                win_start = row["window_start"]
+
+            if new_cnt > self.max_per_minute:
+                retry_sec = max(1, int((win_start + timedelta(seconds=self.window_seconds) - now).total_seconds()) + 1)
+                return retry_sec
+
+            conn.execute(
+                """
+                INSERT INTO login_attempts (key_hash, scope, fail_count, window_start, locked_until, updated_at)
+                VALUES (%s, 'upload', %s, %s, NULL, %s)
+                ON CONFLICT (key_hash) DO UPDATE SET
+                    fail_count = EXCLUDED.fail_count,
+                    window_start = EXCLUDED.window_start,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                (key_hash, new_cnt, win_start, now),
+            )
+            return None
+
+
 def _b64url_encode(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 

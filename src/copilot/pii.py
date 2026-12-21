@@ -93,6 +93,13 @@ _BARE_IN_MOBILE_RE = re.compile(
     r"(?<![A-Za-z0-9_.+-])[6-9]\d{4}[\s-]?\d{5}(?![A-Za-z0-9_])(?!\.\d)"
 )
 
+_LABELED_AADHAAR_RE = re.compile(
+    r"(?i)(\b(?:aadhaar|uidai)\b[^\n\d]{0,20})([1-9]\d{3}(?:[\s-]?\d{4}){2})(?![\s-]?\d)(?![A-Za-z0-9_])(?!\.\d)"
+)
+_EXPLICIT_PII_LABEL_RE = re.compile(
+    r"(?i)\b(?:aadhaar|uidai|pan|ssn|mobile|phone|cell|tel|whatsapp|card)\b"
+)
+
 # 11. Aadhaar (12 digits starting 2-9, spaced/hyphenated/unspaced; guarded against 16-digit spans & tech IDs)
 _AADHAAR_RE = re.compile(
     r"(?<!\d[\s-])(?<![A-Za-z0-9_.+-])[2-9]\d{3}(?:[\s-]?\d{4}){2}(?![\s-]?\d)(?![A-Za-z0-9_])(?!\.\d)"
@@ -131,6 +138,8 @@ def _passes_luhn(digits: str) -> bool:
 
 def _has_tech_id_prefix(text: str, start_pos: int, end_pos: int | None = None) -> bool:
     prefix_window = text[max(0, start_pos - 40) : start_pos]
+    if _EXPLICIT_PII_LABEL_RE.search(prefix_window):
+        return False
     if _TECH_ID_PREFIX_RE.search(prefix_window):
         return True
     if end_pos is not None:
@@ -267,6 +276,12 @@ def mask_pii(text: str) -> RedactionResult:
         return "[REDACTED_PHONE]"
 
     out = _BARE_IN_MOBILE_RE.sub(_bare_mobile_repl, out)
+
+    def _labeled_aadhaar_repl(m: re.Match[str]) -> str:
+        counts["aadhaar"] = counts.get("aadhaar", 0) + 1
+        return f"{m.group(1)}[REDACTED_AADHAAR]"
+
+    out = _LABELED_AADHAAR_RE.sub(_labeled_aadhaar_repl, out)
 
     def _aadhaar_repl(m: re.Match[str]) -> str:
         if _has_tech_id_prefix(out, m.start(), m.end()):
